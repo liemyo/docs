@@ -315,7 +315,7 @@ export function scaleBy(k, img = selected(), { record = true } = {}) {
 }
 
 /* ---------- Selection, move, resize, rotate ---------- */
-let frame = null, bar = null;
+let frame = null, bar = null, barOn = false, rotPop = null, lastTap = null;
 export const selected = () => E.selImg?.isConnected ? E.selImg : null;
 
 export function select(img) {
@@ -333,6 +333,36 @@ export function select(img) {
   if (E.mode === 'view') return;
   build();
   addEventListener('keydown', onKey, true);
+  tapHint();
+}
+// One tap selects the picture (frame: move, resize, rotate); a double tap opens its edit menu.
+function tapHint() {
+  let n = 0;
+  try { n = +localStorage.getItem('adocs.imgTapHint') || 0; if (n < 3) localStorage.setItem('adocs.imgTapHint', n + 1); } catch { }
+  if (n < 3 && !barOn) toast('Ketuk 2x gambar untuk membuka menu edit gambar', { ms: 2600 });
+}
+export function showMenu(img = selected()) {
+  if (!img || E.mode === 'view' || !E.body.contains(img)) return;
+  if (selected() !== img) select(img);
+  barOn = true;
+  if (!frame) build(); else if (!bar) buildBar();
+  position();
+}
+// pointerdown (capture) on the pages: two taps on the same picture within 450 ms = open the menu.
+export function noteTap(e) {
+  if (e.button > 0 || E.hfEditing || E.mode === 'view') return;
+  const t = e.target;
+  if (t.closest?.('.img-frame i')) return;          // resize / rotate handles
+  let img = null;
+  if (t.tagName === 'IMG' && E.body.contains(t)) img = t;
+  else if (t.closest?.('.img-frame')) img = selected();
+  else if (E.body.contains(t) || t === E.body) img = hitFloat(e);
+  if (!img) { lastTap = null; return; }
+  const now = performance.now(), l = lastTap;
+  if (l && l.img === img && now - l.t < 450 && Math.hypot(e.clientX - l.x, e.clientY - l.y) < 30) {
+    lastTap = null;
+    setTimeout(() => showMenu(img), 0);
+  } else lastTap = { img, t: now, x: e.clientX, y: e.clientY };
 }
 function build() {
   const img = selected(); if (!img) return;
@@ -341,15 +371,19 @@ function build() {
     ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w', 'rot'].map(k => h('i', { dataset: { h: k } })), h('div', { class: 'dim' }));
   frame.addEventListener('mousedown', onFrameDown);
   frame.addEventListener('touchstart', onFrameDown, { passive: false });
-  frame.addEventListener('dblclick', () => E.imgDouble?.(img));
   frame.addEventListener('contextmenu', e => { e.preventDefault(); E.imgContext?.(e, img); });
   E.pages.append(frame);
-  const m = modeOf(img);
+  if (barOn) buildBar(); else position();
+}
+function buildBar() {
+  const img = selected(); if (!img) return;
+  const m = modeOf(img), fl = isFloat(img), f = img.dataset.flip || '';
   bar = h('div', { class: 'float-bar glass-strong' },
     ...MODES.map(([k, tip, ic]) => btn(ic, tip, () => setMode(k), m === k)),
     h('div', { class: 'tb-sep' }),
     btn('crop', 'Pangkas (crop)', () => E.imgTool?.('crop', img)),
-    btn('rotate_right', 'Putar 90° searah jarum jam', () => rotateBy(90)),
+    btn('rotate_90_degrees_cw', 'Rotasi presisi (per 1°) & cermin', e => toggleRotPop(e.currentTarget), !!rotPop),
+    btn('flip', 'Cermin horizontal (mirror)', () => flip('h'), f.includes('h')),
     btn('photo_size_select_large', 'Ukuran, posisi & rotasi', () => E.imgTool?.('format', img)),
     btn('auto_fix_high', 'Tingkatkan gambar / scan / fotokopi', () => E.imgTool?.('enhance', img)),
     btn('ink_eraser', 'Hapus latar belakang', () => E.imgTool?.('bg', img)),
@@ -365,8 +399,69 @@ function build() {
 }
 function rebuild() {
   const img = selected();
+  const pop = !!rotPop;
   frame?.remove(); bar?.remove(); frame = bar = null;
   if (img && E.mode !== 'view') build();
+  if (pop && bar) { closeRotPop(); toggleRotPop(); } else if (rotPop) rotPop.sync();
+}
+
+/* ---------- Precise rotation & mirror panel (from the picture's menu) ---------- */
+function toggleRotPop() {
+  if (rotPop) return closeRotPop();
+  const img = selected(); if (!img || !E.canEdit()) return;
+  let recorded = false, saveT = 0;
+  const cur = () => +img.dataset.rot || 0;
+  const apply = v => {
+    if (!isFinite(v)) return;
+    if (!recorded) { E.hist.before(); recorded = true; }
+    setRot(img, Math.round(v));
+    position(); sync();
+    clearTimeout(saveT); saveT = setTimeout(() => { E.changed(); recorded = false; }, 450);
+  };
+  const num = h('input', { class: 'tx rp-num', type: 'number', min: -180, max: 180, step: 1, inputmode: 'numeric', 'aria-label': 'Derajat rotasi' });
+  const rng = h('input', { type: 'range', min: -180, max: 180, step: 1, 'aria-label': 'Rotasi', class: 'rp-rng' });
+  num.addEventListener('input', () => { if (num.value !== '' && num.value !== '-') apply(+num.value); });
+  num.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); closeRotPop(); } });
+  rng.addEventListener('input', () => apply(+rng.value));
+  const step = d => h('button', { type: 'button', class: 'ie-chip rp-st', onclick: () => apply(cur() + d), 'aria-label': (d > 0 ? 'Tambah ' : 'Kurangi ') + Math.abs(d) + '°' }, (d > 0 ? '+' : '−') + Math.abs(d) + '°');
+  const chipB = (t, ic, fn, cls = '') => h('button', { type: 'button', class: 'ie-chip ' + cls, onclick: fn }, icon(ic, 'sm'), t);
+  const fh = chipB('Cermin horizontal', 'flip', () => { flip('h', img); sync(); });
+  const fv = chipB('Cermin vertikal', 'flip', () => { flip('v', img); sync(); }, 'rp-v');
+  const sync = () => {
+    const v = cur();
+    if (document.activeElement !== num) num.value = v;
+    rng.value = v;
+    const f = img.dataset.flip || '';
+    fh.classList.toggle('on', f.includes('h')); fv.classList.toggle('on', f.includes('v'));
+    bar?.querySelector('[data-tip^="Cermin"]')?.classList.toggle('on', f.includes('h'));
+  };
+  rotPop = h('div', { class: 'rot-pop glass-strong', role: 'dialog', 'aria-label': 'Rotasi & cermin gambar' },
+    h('div', { class: 'rp-h' }, icon('rotate_90_degrees_cw', 'sm'), 'Rotasi presisi', h('span', { class: 'muted small' }, '[ ] = 1°, Shift = 15°')),
+    h('div', { class: 'rp-row' }, step(-15), step(-1), h('label', { class: 'rp-deg' }, num, h('span', null, '°')), step(1), step(15)),
+    rng,
+    h('div', { class: 'ie-chips' },
+      chipB('90° kiri', 'rotate_left', () => apply(cur() - 90)), chipB('90° kanan', 'rotate_right', () => apply(cur() + 90)),
+      chipB('180°', 'sync', () => apply(cur() + 180)), chipB('0°', 'restart_alt', () => apply(0))),
+    h('div', { class: 'rp-h' }, icon('flip', 'sm'), 'Cermin / balik'),
+    h('div', { class: 'ie-chips' }, fh, fv));
+  rotPop.sync = sync;
+  rotPop.addEventListener('mousedown', e => { if (e.target !== num) e.preventDefault(); });
+  document.body.append(rotPop);
+  sync();
+  bar?.querySelector('[data-tip^="Rotasi presisi"]')?.classList.add('on');
+  position();
+  setTimeout(() => addEventListener('pointerdown', rotPopAway, true));
+}
+function rotPopAway(e) {
+  if (rotPop?.contains(e.target) || bar?.contains(e.target) || e.target.closest?.('.img-frame')) return;
+  closeRotPop();
+}
+function closeRotPop() {
+  if (!rotPop) return;
+  if (document.activeElement && rotPop.contains(document.activeElement)) document.activeElement.blur();
+  rotPop.remove(); rotPop = null;
+  removeEventListener('pointerdown', rotPopAway, true);
+  bar?.querySelector('[data-tip^="Rotasi presisi"]')?.classList.remove('on');
 }
 const btn = (ic, tip, fn, on) => h('button', { class: 'ib sm' + (on ? ' on' : ''), 'data-tip': tip, 'aria-label': tip, 'aria-pressed': on ? 'true' : null, onclick: fn }, icon(ic));
 
@@ -374,6 +469,8 @@ export function deselect() {
   E.selImg?.classList.remove('sel');
   if (E.selImg && !E.selImg.className) E.selImg.removeAttribute('class');
   E.selImg = null;
+  closeRotPop();
+  barOn = false;
   frame?.remove(); bar?.remove(); frame = bar = null;
   removeEventListener('keydown', onKey, true);
 }
@@ -393,6 +490,19 @@ export function position() {
     if (y > innerHeight - bb.height - 8) y = Math.max(140, Math.min(innerHeight - bb.height - 8, r.top + 10));
     bar.style.left = Math.max(8, Math.min(innerWidth - bb.width - 8, r.left + r.width / 2 - bb.width / 2)) + 'px';
     bar.style.top = Math.max(8, y) + 'px';
+    if (rotPop) {
+      // beside the picture (right, else left) so the rotation stays visible; otherwise below/above it
+      const pr = rotPop.getBoundingClientRect(), b2 = bar.getBoundingClientRect(), pw = pr.width, ph = pr.height;
+      const cy = Math.max(8, Math.min(innerHeight - ph - 8, r.top + r.height / 2 - ph / 2));
+      let px, py;
+      if (r.right + 14 + pw < innerWidth - 8) { px = r.right + 14; py = cy; }
+      else if (r.left - 14 - pw > 8) { px = r.left - 14 - pw; py = cy; }
+      else {
+        px = Math.max(8, Math.min(innerWidth - pw - 8, r.left + r.width / 2 - pw / 2));
+        py = r.bottom + 12 + ph < innerHeight - 8 ? Math.max(r.bottom + 12, b2.bottom + 8) : Math.max(8, Math.min(r.top, b2.top) - ph - 10);
+      }
+      rotPop.style.left = px + 'px'; rotPop.style.top = py + 'px';
+    }
   }
 }
 const pt = ev => ev.touches ? ev.touches[0] : ev;
@@ -556,6 +666,17 @@ function onKey(e) {
   const img = selected();
   if (!img || e.target.closest?.('input, textarea, select, .dlg, .menu') || E.mode === 'view') return;
   const fl = isFloat(img);
+  if ((e.code === 'BracketLeft' || e.code === 'BracketRight') && !e.metaKey && !e.ctrlKey && !e.altKey && E.canEdit()) {
+    e.preventDefault(); e.stopPropagation();
+    if (!onKey.t) E.hist.before();
+    clearTimeout(onKey.t); onKey.t = setTimeout(() => { onKey.t = 0; E.changed(); }, 500);
+    setRot(img, (+img.dataset.rot || 0) + (e.code === 'BracketLeft' ? -1 : 1) * (e.shiftKey ? 15 : 1));
+    position(); rotPop?.sync();
+    const dim = frame?.querySelector('.dim');
+    if (dim) { dim.style.display = ''; dim.textContent = (+img.dataset.rot || 0) + '°'; clearTimeout(onKey.d); onKey.d = setTimeout(() => { if (!frame?._busy) dim.style.display = 'none'; }, 900); }
+    return;
+  }
+  if (e.key === 'Enter' && !barOn && !e.metaKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); showMenu(img); return; }
   const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   if (fl && arrows[e.key] && !e.metaKey && !e.ctrlKey) {
     e.preventDefault(); e.stopPropagation();

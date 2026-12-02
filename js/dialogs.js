@@ -6,6 +6,7 @@ import { FONTS, ensureFont } from './fonts.js';
 import { Theme, ACCENTS } from './theme.js';
 import { selBlocks, setIndentPx, setLineHeight, setSpace, setBlockBorder } from './format.js';
 import { shrink } from './images.js';
+import { watermark, wmAngle, WM_FONTS } from './paginate.js';
 
 const colorButton = (label, value, onChange, reset) => {
   let v = value;
@@ -206,33 +207,121 @@ export async function bordersDialog() {
 }
 
 /* ---------------- Watermark ---------------- */
+// Ready-made stamp looks (text/colour are only filled in when the user has not typed their own yet).
+const WM_PRESETS = [
+  { n: 'RAHASIA', v: { text: 'RAHASIA', style: 'double', color: '#d93025', angle: -30, layout: 'single', size: 80, ink: true } },
+  { n: 'COPY', v: { text: 'COPY', style: 'plain', color: '#80868b', angle: -45, layout: 'tile', size: 40, gap: 120 } },
+  { n: 'DRAFT', v: { text: 'DRAFT', style: 'outline', color: '#5f6368', angle: -45, layout: 'single', size: 150 } },
+  { n: 'LUNAS', v: { text: 'LUNAS', sub: 'TERIMA KASIH', style: 'round', color: '#188038', angle: -18, layout: 'single', size: 56, pos: 'br', ink: true } },
+  { n: 'ASLI', v: { text: 'ASLI', style: 'box', color: '#1967d2', angle: -12, layout: 'single', size: 72, pos: 'tr', ink: true } },
+  { n: 'SALINAN', v: { text: 'SALINAN', style: 'plain', color: '#80868b', angle: -30, layout: 'lines', size: 28, gap: 100 } },
+  { n: 'CONFIDENTIAL', v: { text: 'CONFIDENTIAL', style: 'ribbon', color: '#d93025', angle: -40, layout: 'single', size: 44 } },
+  { n: 'DISETUJUI', v: { text: 'DISETUJUI', sub: new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' }).toUpperCase(), style: 'pill', color: '#1967d2', angle: -8, layout: 'single', size: 60, pos: 'bl', ink: true } },
+  { n: 'CONTOH', v: { text: 'CONTOH', style: 'box', color: '#9aa0a6', angle: -45, layout: 'tile', size: 30, gap: 90 } },
+];
+const WM_STYLES = [['plain', 'Polos'], ['outline', 'Garis luar'], ['box', 'Stempel kotak'], ['double', 'Garis ganda'], ['round', 'Stempel bulat'], ['pill', 'Kapsul'], ['ribbon', 'Pita']];
+
 export async function watermarkDialog() {
-  const wm = E.doc.page.wm || {};
-  let mode = wm.type || 'text';
-  const txt = h('input', { class: 'tx', value: wm.text || 'RAHASIA', placeholder: 'Teks watermark' });
-  const size = numInput(wm.size || 72, { min: 12, max: 200, step: 2 });
-  const op = h('input', { type: 'range', min: 5, max: 80, value: Math.round((wm.opacity ?? .3) * 100), style: { width: '100%', accentColor: 'var(--accent)' } });
-  const diag = toggle('Diagonal', wm.diag !== false);
-  let color = wm.color || '#9aa0a6';
-  let asset = wm.asset || null;
-  const imgName = h('span', { class: 'muted small' }, asset ? 'Gambar dipilih' : 'Belum ada gambar');
-  const scale = numInput(wm.scale || 60, { min: 10, max: 100, step: 5 });
-  const textPane = h('div', { style: { display: 'grid', gap: '12px' } }, field('Teks', txt), h('div', { class: 'grid2' }, field('Ukuran (pt)', size), colorButton('Warna', color, c => color = c || '#9aa0a6')), diag);
-  const imgPane = h('div', { style: { display: 'grid', gap: '12px' } },
-    h('div', { class: 'row' }, h('button', { class: 'btn btn-tonal', onclick: async () => { const [f] = await pickFile('image/*'); if (!f) return; asset = E.addAsset(await shrink(await readFile(f), f.type)); imgName.textContent = f.name; } }, icon('upload'), 'Pilih gambar'), imgName),
-    field('Lebar (% halaman)', scale));
-  const seg = segmented([['text', 'Teks', 'title'], ['image', 'Gambar', 'image']], mode, v => { mode = v; textPane.hidden = v !== 'text'; imgPane.hidden = v !== 'image'; });
-  textPane.hidden = mode !== 'text'; imgPane.hidden = mode !== 'image';
+  const old = E.doc.page.wm || {};
+  const g = E.geo, P0 = g.pages?.[0] || { w: g.PW, h: g.PH };
+  const W = { type: 'text', text: 'RAHASIA', size: 72, color: '#9aa0a6', opacity: .3, layout: 'single', style: 'plain', pos: 'center', gap: 100, layer: 'front', font: WM_FONTS[0][0], bold: true, scale: 60, ...old };
+  W.angle = wmAngle(old); delete W.diag;
+  if (!old.layer && E.doc.page.wm) W.layer = 'front';
+
+  // Live preview: the first page at real size with grey "text" lines, scaled down.
+  const PV = 230, ps = PV / P0.w;
+  const stage = h('div', { class: 'wm-pv-st', style: { width: P0.w + 'px', height: P0.h + 'px', transform: `scale(${ps})` } });
+  const pv = h('div', { class: 'wm-pv', style: { width: PV + 'px', height: Math.round(P0.h * ps) + 'px' } }, stage);
+  const lines = h('div', { class: 'wm-pv-tx' }, ...Array.from({ length: 26 }, (_, i) => h('i', { style: { width: (i % 7 === 6 ? 45 : 70 + (i * 37 % 30)) + '%', marginBottom: i % 7 === 6 ? '34px' : '14px' } })));
+  const paint = () => { stage.replaceChildren(...(W.layer === 'back' ? [watermark({ ...W }, P0), lines] : [lines, watermark({ ...W }, P0)])); };
+
+  const txt = h('input', { class: 'tx', value: W.text || '', placeholder: 'Teks watermark' });
+  const sub = h('input', { class: 'tx', value: W.sub || '', placeholder: 'mis. tanggal, nama perusahaan' });
+  txt.oninput = () => { W.text = txt.value; refresh(); };
+  sub.oninput = () => { W.sub = sub.value; refresh(); };
+  const size = numInput(W.size, { min: 8, max: 300, step: 2, onchange: v => { if (v > 0) { W.size = v; refresh(); } } });
+  const font = select(WM_FONTS, W.font, v => { W.font = v; refresh(); });
+  const bold = toggle('Tebal', W.bold !== false, v => { W.bold = v; refresh(); });
+  const colBtn = colorButton('Warna', W.color, c => { W.color = c || '#9aa0a6'; refresh(); });
+  const swatches = h('div', { class: 'wm-sw' }, ...['#9aa0a6', '#5f6368', '#000000', '#d93025', '#1967d2', '#188038', '#e37400', '#8430ce'].map(c =>
+    h('button', { type: 'button', style: { background: c }, 'aria-label': 'Warna ' + c, onclick: () => { W.color = c; colBtn.querySelector('span').style.background = c; refresh(); } })));
+
+  // Style gallery (live text) + presets
+  const styleGrid = h('div', { class: 'wm-styles' });
+  const drawStyles = () => styleGrid.replaceChildren(...WM_STYLES.map(([k, l]) => {
+    const it = h('div', { class: 'wm-it s-' + k, style: { '--wc': W.color, fontFamily: W.font, fontWeight: W.bold === false ? 400 : 700, fontSize: '15px' } }, h('span', null, (W.text || 'TEKS').slice(0, 10)), W.sub && k !== 'plain' && k !== 'outline' ? h('span', { class: 'wm-sub' }, W.sub.slice(0, 16)) : null);
+    return h('button', { type: 'button', class: 'wm-st' + (W.style === k ? ' on' : ''), onclick: () => { W.style = k; refresh(); } }, h('div', { class: 'wm-st-pv' }, it), h('span', null, l));
+  }));
+  const presetGrid = h('div', { class: 'wm-presets' }, ...WM_PRESETS.map(p => {
+    const mini = h('div', { class: 'wm-pv-st', style: { width: P0.w + 'px', height: P0.h + 'px', transform: `scale(${64 / P0.w})` } }, watermark({ opacity: .55, font: WM_FONTS[0][0], ...p.v }, P0));
+    return h('button', { type: 'button', class: 'wm-pre', 'data-tip': p.n, onclick: () => {
+      Object.assign(W, { sub: '', pos: 'center', gap: 100, ink: false, opacity: Math.max(W.opacity, .35), type: 'text' }, p.v);
+      txt.value = W.text; sub.value = W.sub || ''; size.value = W.size; colBtn.querySelector('span').style.background = W.color;
+      ink.input.checked = !!W.ink; seg.querySelectorAll('button')[0].click(); refresh(true);
+    } }, h('div', { class: 'wm-pv mini', style: { width: '64px', height: Math.round(P0.h * 64 / P0.w) + 'px' } }, mini), h('span', null, p.n));
+  }));
+  const ink = toggle('Efek tinta stempel (tepi kasar, tidak rata)', !!W.ink, v => { W.ink = v; refresh(); });
+
+  // Layout, angle, position, spacing, opacity, layer
+  const layoutSeg = segmented([['single', 'Tunggal', 'crop_square'], ['tile', 'Berulang', 'apps'], ['lines', 'Berkelanjutan', 'view_headline']], W.layout, v => { W.layout = v; refresh(); });
+  const pos = select([['center', 'Tengah'], ['top', 'Atas tengah'], ['bottom', 'Bawah tengah'], ['tl', 'Kiri atas'], ['tr', 'Kanan atas'], ['bl', 'Kiri bawah'], ['br', 'Kanan bawah']], W.pos, v => { W.pos = v; refresh(); });
+  const angN = h('input', { class: 'tx wm-angn', type: 'number', min: -90, max: 90, step: 1, value: W.angle, inputmode: 'numeric' });
+  const angR = h('input', { type: 'range', min: -90, max: 90, step: 1, value: W.angle, class: 'wm-rng' });
+  const setAng = (v, from) => { v = Math.max(-90, Math.min(90, Math.round(+v || 0))); W.angle = v; if (from !== angN) angN.value = v; angR.value = v; angChips.querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.a === v)); paint(); };
+  angN.oninput = () => { if (angN.value !== '' && angN.value !== '-') setAng(angN.value, angN); };
+  angR.oninput = () => setAng(angR.value);
+  const angChips = h('div', { class: 'ie-chips' }, ...[-90, -45, -30, -15, 0, 15, 30, 45, 90].map(a => h('button', { type: 'button', class: 'ie-chip', dataset: { a }, onclick: () => setAng(a) }, a + '°')));
+  const gap = h('input', { type: 'range', min: 30, max: 300, step: 5, value: W.gap ?? 100, class: 'wm-rng' });
+  const gapL = h('span', { class: 'muted small' });
+  gap.oninput = () => { W.gap = +gap.value; gapL.textContent = W.gap + '%'; paint(); };
+  const op = h('input', { type: 'range', min: 5, max: 100, value: Math.round((W.opacity ?? .3) * 100), class: 'wm-rng' });
+  const opL = h('span', { class: 'muted small' });
+  op.oninput = () => { W.opacity = op.value / 100; opL.textContent = (100 - op.value) + '% transparan'; paint(); };
+  const layer = segmented([['front', 'Di atas isi (menutupi)', 'flip_to_front'], ['back', 'Di belakang isi', 'flip_to_back']], W.layer, v => { W.layer = v; paint(); });
+
+  // Image
+  const imgName = h('span', { class: 'muted small' }, W.asset ? 'Gambar dipilih' : 'Belum ada gambar');
+  const scale = numInput(W.scale || 60, { min: 5, max: 100, step: 5, onchange: v => { if (v > 0) { W.scale = v; paint(); } } });
+  const textPane = h('div', { class: 'wm-col' },
+    field('Teks', txt), h('div', { class: 'ie-chips' }, ...['RAHASIA', 'COPY', 'DRAFT', 'ASLI', 'SALINAN', 'LUNAS', 'CONTOH', 'CONFIDENTIAL'].map(t => h('button', { type: 'button', class: 'ie-chip', onclick: () => { txt.value = W.text = t; refresh(); } }, t))),
+    field('Teks kecil di stempel (opsional)', sub),
+    h('div', { class: 'grid2' }, field('Huruf', font), field('Ukuran (pt)', size)),
+    h('div', { class: 'grid2 wm-colrow' }, colBtn, bold), swatches,
+    h('div', { class: 'wm-h' }, 'Gaya stempel'), styleGrid, ink);
+  const imgPane = h('div', { class: 'wm-col' },
+    h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn btn-tonal', onclick: async () => { const [f] = await pickFile('image/*'); if (!f) return; W.asset = E.addAsset(await shrink(await readFile(f), f.type)); imgName.textContent = f.name; paint(); } }, icon('upload'), 'Pilih gambar'), imgName),
+    field('Lebar (% halaman)', scale), toggle('Efek tinta stempel', !!W.ink, v => { W.ink = v; paint(); }));
+  const seg = segmented([['text', 'Teks', 'title'], ['image', 'Gambar', 'image']], W.type, v => { W.type = v; textPane.hidden = v !== 'text'; imgPane.hidden = v !== 'image'; paint(); });
+  const posF = field('Posisi', pos), gapF = h('div', { class: 'fx' }, h('span', { class: 'fx-l' }, 'Jarak antar teks ', gapL), gap);
+  function refresh(all) {
+    posF.hidden = W.layout !== 'single'; gapF.hidden = W.layout === 'single';
+    gapL.textContent = (W.gap ?? 100) + '%'; opL.textContent = (100 - Math.round((W.opacity ?? .3) * 100)) + '% transparan';
+    if (all) { setAng(W.angle); [...layoutSeg.children].forEach((b, i) => b.classList.toggle('on', ['single', 'tile', 'lines'][i] === W.layout)); pos.value = W.pos || 'center'; gap.value = W.gap ?? 100; op.value = Math.round(W.opacity * 100); }
+    drawStyles(); paint();
+  }
+  textPane.hidden = W.type !== 'text'; imgPane.hidden = W.type !== 'image';
+  const body = h('div', { class: 'wm-dlg-b' },
+    h('div', { class: 'wm-left' }, pv, h('div', { class: 'wm-h' }, 'Pilihan cepat'), presetGrid),
+    h('div', { class: 'wm-col' }, seg, textPane, imgPane,
+      h('div', { class: 'wm-h' }, 'Tata letak'), layoutSeg, posF, gapF,
+      h('div', { class: 'fx' }, h('span', { class: 'fx-l' }, 'Kemiringan teks'), h('div', { class: 'wm-ang' }, angR, h('label', { class: 'wm-deg' }, angN, '°')), angChips),
+      h('div', { class: 'fx' }, h('span', { class: 'fx-l' }, 'Transparansi ', opL), op),
+      h('div', { class: 'fx' }, h('span', { class: 'fx-l' }, 'Lapisan'), layer)));
+  refresh(true);
   const ok = await dialog({
-    title: 'Watermark', width: 480,
-    body: h('div', { style: { display: 'grid', gap: '14px' } }, seg, textPane, imgPane, field('Transparansi', op)),
+    title: 'Watermark', width: 'min(800px, calc(100vw - 24px))', cls: 'wm-dlg', body,
     buttons: [{ label: 'Hapus watermark', value: 'remove' }, { spacer: true }, { label: 'Batal', value: null }, { label: 'Terapkan', primary: true, value: 'ok' }],
   });
   if (!ok) return;
   E.hist.before();
   if (ok === 'remove') E.doc.page.wm = null;
-  else if (mode === 'image' && asset) E.doc.page.wm = { type: 'image', asset, scale: +scale.value || 60, opacity: op.value / 100 };
-  else E.doc.page.wm = { type: 'text', text: txt.value || 'RAHASIA', size: +size.value || 72, color, opacity: op.value / 100, diag: diag.input.checked };
+  else if (W.type === 'image' && !W.asset) { toast('Pilih gambar watermark terlebih dulu'); return; }
+  else {
+    const o = { type: W.type, opacity: W.opacity, angle: W.angle, layout: W.layout, pos: W.pos, gap: W.gap, layer: W.layer, ink: !!W.ink };
+    if (W.type === 'image') Object.assign(o, { asset: W.asset, scale: W.scale || 60 });
+    else Object.assign(o, { text: W.text || 'RAHASIA', sub: W.sub || '', size: W.size || 72, color: W.color, style: W.style, font: W.font, bold: W.bold !== false });
+    E.doc.page.wm = o;
+  }
   E.changed();
 }
 

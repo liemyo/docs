@@ -246,7 +246,7 @@ export function renderSheets(force = false) {
     s.dataset.o = P(i).o;
     s.style.background = pg.color || '#fff';
     s.replaceChildren();
-    if (pg.wm && !g.pageless) s.append(watermark(pg.wm));
+    if (pg.wm && !g.pageless && pg.wm.layer === 'back') s.append(watermark(pg.wm, P(i)));
     if (pg.border && !g.pageless) {
       const b = pg.border, o = b.offset ?? 24;
       s.append(h('div', { class: 'pborder', style: { inset: o + 'px', border: `${b.w || 1}px ${b.style || 'solid'} ${b.color || '#000'}` } }));
@@ -273,6 +273,12 @@ export function renderSheets(force = false) {
     fg.append(pf);
   }
   [...fg.children].sort((a, b) => a.dataset.p - b.dataset.p).forEach(c => fg.append(c));
+  // Watermark on top of everything on the page (text, pictures, header/footer) unless it is set behind the text.
+  const front = pg.wm && !g.pageless && pg.wm.layer !== 'back';
+  for (const pf of fg.children) {
+    pf.querySelector(':scope > .wm')?.remove();
+    if (front) pf.append(watermark(pg.wm, P(+pf.dataset.p)));
+  }
   E.layout?.();
 }
 
@@ -295,13 +301,76 @@ function positionNotes(pf, i) {
   pf.append(box);
 }
 
-function watermark(wm) {
-  const box = h('div', { class: 'wm' });
-  if (wm.type === 'image' && wm.asset) {
-    box.append(h('img', { src: E.assetURL(wm.asset), style: { opacity: wm.opacity ?? .25, width: (wm.scale || 60) + '%', objectFit: 'contain' } }));
-  } else if (wm.text) {
-    box.append(h('span', { style: { fontSize: (wm.size || 72) + 'pt', color: wm.color || '#9aa0a6', opacity: wm.opacity ?? .3, transform: wm.diag === false ? 'none' : 'rotate(-45deg)', fontFamily: wm.font || 'Arial, sans-serif' } }, wm.text));
+/* ---------- Watermark ----------
+   wm = { type: 'text'|'image', text, sub, size (pt), color, opacity, angle (deg), layout: 'single'|'tile'|'lines',
+          style: 'plain'|'outline'|'box'|'double'|'round'|'pill'|'ribbon', ink, font, bold, pos, gap (%), layer: 'front'|'back',
+          asset, scale (% of page width) }  — old docs: diag (bool) instead of angle. */
+export const WM_FONTS = [['Arial, Helvetica, sans-serif', 'Arial'], ['"Arial Black", "Arial Bold", Arial, sans-serif', 'Arial Black'], ['Impact, "Arial Black", sans-serif', 'Impact'],
+  ['"Times New Roman", Times, serif', 'Times New Roman'], ['Georgia, serif', 'Georgia'], ['"Courier New", Courier, monospace', 'Courier (mesin ketik)'], ['Verdana, sans-serif', 'Verdana']];
+export const wmAngle = wm => wm.angle ?? (wm.diag === false ? 0 : -45);
+const WM_POS = { center: [50, 50], top: [50, 15], bottom: [50, 85], tl: [24, 13], tr: [76, 13], bl: [24, 87], br: [76, 87] };
+let inkDone = false;
+function ensureInk() {
+  if (inkDone && document.getElementById('wm-ink')) return;
+  inkDone = true;
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('width', '0'); svg.setAttribute('height', '0'); svg.setAttribute('aria-hidden', 'true');
+  svg.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
+  svg.innerHTML = '<filter id="wm-ink" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">'
+    + '<feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="2" seed="3" result="w"/>'
+    + '<feDisplacementMap in="SourceGraphic" in2="w" scale="4" xChannelSelector="R" yChannelSelector="G" result="d"/>'
+    + '<feTurbulence type="fractalNoise" baseFrequency="0.32" numOctaves="3" seed="11" result="n"/>'
+    + '<feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -11 0 0 0 7" result="m"/>'
+    + '<feComposite in="d" in2="m" operator="in"/></filter>';
+  document.body.append(svg);
+}
+const setSt = (el, o) => { for (const [k, v] of Object.entries(o)) { if (k.startsWith('--')) el.style.setProperty(k, v); else el.style[k] = v; } };
+function wmItem(wm, extra) {
+  const st = wm.style || 'plain';
+  const el = h('div', { class: 'wm-it s-' + st + (extra ? ' ' + extra : '') });
+  el.append(h('span', { class: 'wm-t' }, wm.text || ''));
+  if (wm.sub && st !== 'plain' && st !== 'outline') el.append(h('span', { class: 'wm-sub' }, wm.sub));
+  return el;
+}
+export function watermark(wm, page = {}) {
+  const W = page.w || E.geo?.PW || 794, H = page.h || E.geo?.PH || 1123;
+  const box = h('div', { class: 'wm' + (wm.layer === 'back' ? ' wm-back' : ' wm-front') });
+  const a = wmAngle(wm), layout = wm.layout || 'single';
+  box.style.opacity = wm.opacity ?? .3;
+  const img = wm.type === 'image' && wm.asset;
+  if (!img && !wm.text) return box;
+  if (wm.ink) { ensureInk(); box.classList.add('ink'); }
+  const css = { '--wc': wm.color || '#9aa0a6', fontSize: (wm.size || 72) + 'pt', fontFamily: wm.font || 'Arial, Helvetica, sans-serif', fontWeight: wm.bold === false ? '400' : '700' };
+  const mk = () => img ? h('img', { class: 'wm-im', src: E.assetURL(wm.asset), alt: '', draggable: 'false', style: { width: Math.round(W * (wm.scale || 60) / 100) + 'px' } }) : wmItem(wm);
+  if (layout === 'single') {
+    const [x, y] = WM_POS[wm.pos] || WM_POS.center;
+    const it = mk();
+    setSt(it, { ...(img ? {} : css), position: 'absolute', left: x + '%', top: y + '%', transform: `translate(-50%, -50%) rotate(${a}deg)` });
+    if (!img && wm.style === 'ribbon') it.style.width = Math.ceil(Math.hypot(W, H) * 1.1) + 'px';
+    box.append(it);
+    return box;
   }
+  // Repeated: rows inside a rotated square big enough to cover the page at any angle.
+  const D = Math.ceil(Math.hypot(W, H) * 1.08);
+  const rep = h('div', { class: 'wm-rep ' + layout, style: { width: D + 'px', height: D + 'px', transform: `translate(-50%, -50%) rotate(${a}deg)`, ...(img ? {} : css) } });
+  const fs = (wm.size || 72) * 96 / 72, k = (wm.gap ?? 100) / 100;
+  let itW, itH;
+  if (img) { itW = W * (wm.scale || 60) / 100; itH = itW * .6; }
+  else {
+    const boxy = /box|double|round|pill/.test(wm.style || '');
+    itW = Math.max(1, (wm.text || '').length) * fs * .62 + (boxy ? fs * .9 : 0); itH = fs * (wm.sub && boxy ? 1.75 : 1.2) + (boxy ? fs * .3 : 0);
+    if (wm.style === 'round') itW = itH = Math.max(itW, itH) + fs * .6;
+  }
+  const gx = layout === 'lines' ? fs * .5 * k : Math.max(24, itW * .5 * k), gy = Math.max(layout === 'lines' ? 6 : 24, (layout === 'lines' ? itH * .45 : itH * 1.1) * k);
+  const rows = Math.ceil(D / (itH + gy)) + 1, cols = Math.ceil(D / (itW + gx)) + 2;
+  rep.style.rowGap = gy + 'px';
+  for (let r = 0; r < rows; r++) {
+    const row = h('div', { class: 'wm-row', style: { columnGap: gx + 'px', marginLeft: (r % 2 ? -(itW + gx) / 2 : 0) - (itW + gx) / 2 + 'px' } });
+    for (let c = 0; c < cols; c++) { if (layout === 'lines' && !img && c) row.append(h('span', { class: 'wm-dot' }, '•')); row.append(mk()); }
+    rep.append(row);
+  }
+  box.append(rep);
   return box;
 }
 

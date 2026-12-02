@@ -627,7 +627,7 @@ function onDblClick(e) {
   const img = e.target.closest?.('img') || Img.hitFloat(e);
   if (!img || !E.body.contains(img) || !E.canEdit()) return;
   e.preventDefault();
-  openImage(img);
+  Img.showMenu(img);   // double tap / double click on a picture = its edit menu (single tap only selects it)
 }
 function openImage(img) {
   if (!E.canEdit()) return;
@@ -814,6 +814,7 @@ function bind() {
   listen(b, 'contextmenu', onContext);
   listen(b, 'mousedown', () => { E.pendingSize = null; });
   listen(b, 'mousedown', onImgDown, true);
+  listen(E.pages, 'pointerdown', Img.noteTap, true);
   listen(b, 'dragstart', e => { if (e.target.tagName === 'IMG' && Img.isFloat(e.target)) e.preventDefault(); });
   // Trackpad pinch (Chrome/Edge/Firefox send it as Ctrl+wheel) or Ctrl/⌘+scroll = zoom the paper around the pointer;
   // over a selected picture it zooms that picture instead. Safari sends gesture* events.
