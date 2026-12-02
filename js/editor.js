@@ -292,6 +292,7 @@ E.drawEdit = img => N.drawingDialog(img);
 E.imgTool = (kind, img) => imageTool(kind, img);
 E.imgDouble = img => openImage(img);
 E.imgContext = (e, img) => imageMenu(e, img);
+E.imgCopy = (img, cut) => Img.copyImage(img, { cut });
 E.chartEdit = img => N.chartDialog(img);
 
 /* ---------------- Layout, zoom, view ---------------- */
@@ -484,6 +485,27 @@ function setClipboard(e, r) {
   e.clipboardData.setData('text/html', '<meta name="generator" content="amatu-docs">' + d.innerHTML);
   e.clipboardData.setData('text/plain', r.toString());
 }
+// A selected picture: copy / cut just that picture (with its position), even when the focus is not in the page.
+const imgClipTarget = e => {
+  const img = Img.selected();
+  if (!img || e.target.closest?.('input, textarea, select, .dlg')) return null;
+  if (e.target.isContentEditable && !E.body.contains(e.target)) return null;   // header/footer, footnotes, comments
+  const r = E.range();
+  if (r && !r.collapsed && r.toString().trim() && !r.intersectsNode(img)) return null;
+  return img;
+};
+function onImgClip(e) {
+  const img = imgClipTarget(e);
+  if (!img) return;
+  e.stopPropagation();
+  Img.copyImage(img, { ev: e, cut: e.type === 'cut' && E.canEdit() });
+}
+function onDocPaste(e) {
+  // paste with the focus outside the page (e.g. right after dragging a picture) still goes into the document
+  if (E.body.contains(e.target) || e.target.closest?.('input, textarea, select, .dlg, [contenteditable="true"]')) return;
+  if (!Img.selected() && e.target !== document.body && !E.root?.contains(e.target)) return;
+  onPaste(e);
+}
 function onCopy(e) {
   const r = E.range();
   if (!r || r.collapsed || !E.body.contains(r.commonAncestorContainer)) return;
@@ -502,17 +524,41 @@ async function onPaste(e) {
   if (!cd) return;
   e.preventDefault();
   const files = [...cd.files].filter(f => f.type.startsWith('image/'));
-  const html = cd.getData('text/html'), text = cd.getData('text/plain');
-  if (files.length && !html) { Img.insertFiles(files); return; }
+  pasteData(cd.getData('text/html'), cd.getData('text/plain'), files);
+}
+function pasteData(html, text, files = []) {
+  const own = Img.isOwnHTML(html);
+  // a picture copied from a browser / another app: use the picture file rather than its (remote) <img> markup
+  const onlyImg = html && !own && /<img/i.test(html) && !html.replace(/<[^>]*>/g, '').replace(/&nbsp;|\s/g, '');
+  if (files.length && (!html || onlyImg)) { if (Img.selected()) Img.deselect(); Img.insertFiles(files); return; }
   const plain = E._plainPaste || E.mode === 'suggest';
   E._plainPaste = false;
   if (html && !plain) {
-    const own = html.includes('amatu-docs');
     const clean = sanitize(html, { keepClasses: own });
-    if (clean.trim()) { E.insertHTML(clean); return; }
+    if (clean.trim()) { Img.pasteHTML(clean); return; }
   }
-  if (text) E.insertPlain(text);
+  if (text) { if (Img.selected()) Img.pasteHTML(esc(text)); else E.insertPlain(text); }
 }
+// "Tempel" from a menu: read the system clipboard (text, HTML or a picture); falls back to the last copied picture.
+E.pasteFromMenu = async () => {
+  if (!E.canEdit()) return;
+  try {
+    const items = await navigator.clipboard.read();
+    let html = '', text = '';
+    const files = [];
+    for (const it of items) {
+      for (const t of it.types) {
+        if (t === 'text/html' && !html) html = await (await it.getType(t)).text();
+        else if (t === 'text/plain' && !text) text = await (await it.getType(t)).text();
+        else if (t.startsWith('image/')) { const b = await it.getType(t); files.push(new File([b], 'Gambar.' + (t.split('/')[1] || 'png'), { type: t })); }
+      }
+    }
+    if (html || text || files.length) { E.restoreSel(); pasteData(html, text, files); return; }
+  } catch { }
+  if (E.imgClip) { E.restoreSel(); Img.pasteHTML(sanitize(E.imgClip, { keepClasses: true })); return; }
+  try { const t = await navigator.clipboard.readText(); if (t) { E.restoreSel(); E.insertText(t); return; } } catch { }
+  toast(`Gunakan ${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}+V untuk menempel`);
+};
 function onDrop(e) {
   if (!E.canEdit()) { e.preventDefault(); return; }
   const files = [...(e.dataTransfer?.files || [])].filter(f => f.type.startsWith('image/'));
@@ -583,7 +629,15 @@ function imageMenu(e, img) {
   if (Img.selected() !== img) Img.select(img);
   const ed = E.canEdit(), m = Img.modeOf(img), T = k => () => imageTool(k, img);
   const mode = (k, label, ic) => ({ label, icon: ic, checked: () => Img.modeOf(img) === k, run: () => Img.setMode(k, img), enabled: () => ed });
-  const items = [item('cut'), item('copy'), item('paste'), { sep: true }];
+  const items = [
+    { label: 'Potong', icon: 'content_cut', kbd: 'Mod+X', run: () => Img.copyImage(img, { cut: true }), enabled: () => ed },
+    { label: 'Salin', icon: 'content_copy', kbd: 'Mod+C', run: () => Img.copyImage(img) },
+    { label: 'Tempel', icon: 'content_paste', kbd: 'Mod+V', run: () => E.pasteFromMenu(), enabled: () => ed },
+    { label: 'Duplikat', icon: 'library_add', run: () => Img.pasteHTML(sanitize(Img.clipHTML(img), { keepClasses: true })), enabled: () => ed },
+    { sep: true },
+    { label: 'Unduh gambar', icon: 'download', desc: 'Simpan gambar ini sebagai file', run: () => Img.downloadImage(img) },
+    img.dataset.orig ? { label: 'Unduh gambar asli', icon: 'file_download', desc: 'Sebelum dipangkas / diedit', run: () => Img.downloadImage(img, { original: true }) } : null,
+    { sep: true }];
   if (ed) items.push(
     { head: 'Posisi gambar' },
     mode('front', 'Di atas teks (di depan teks)', 'flip_to_front'),
@@ -732,6 +786,9 @@ function bind() {
   listen(b, 'paste', onPaste);
   listen(b, 'copy', onCopy);
   listen(b, 'cut', onCopy);
+  listen(document, 'copy', onImgClip, true);
+  listen(document, 'cut', onImgClip, true);
+  listen(document, 'paste', onDocPaste);
   listen(b, 'drop', onDrop);
   listen(b, 'click', onClick);
   listen(b, 'dblclick', onDblClick);

@@ -414,6 +414,8 @@ html[data-theme="dark"] .dlg-ov { background: rgba(0, 0, 0, .45); }
 
 .img-frame { position: absolute; z-index: 4; border: 1.5px solid #1a73e8; pointer-events: none; box-sizing: border-box; }
 .img-frame.fl .mv { position: absolute; inset: 0; pointer-events: auto; cursor: move; }
+.img-frame.fl .mv { touch-action: none; }
+body.img-dragging, body.img-dragging * { cursor: grabbing !important; user-select: none !important; }
 .img-frame i { position: absolute; width: 10px; height: 10px; background: #fff; border: 1.5px solid #1a73e8; pointer-events: auto; border-radius: 50%; box-sizing: border-box; z-index: 1; }
 .img-frame i[data-h="nw"] { left: -6px; top: -6px; cursor: nwse-resize; }
 .img-frame i[data-h="ne"] { right: -6px; top: -6px; cursor: nesw-resize; }

@@ -33,9 +33,9 @@ const inTable = () => !!T.curCell();
 /* ---- Edit ---- */
 def('undo', { label: 'Urungkan', icon: 'undo', kbd: 'Mod+Z', run: () => E.hist.undo(), enabled: () => E.hist.u.length > 0 && editing() });
 def('redo', { label: 'Ulangi', icon: 'redo', kbd: 'Mod+Shift+Z', alt: ['Mod+Y'], run: () => E.hist.redo(), enabled: () => E.hist.r.length > 0 && editing() });
-def('cut', { label: 'Potong', icon: 'content_cut', kbdShow: 'Mod+X', run: () => { E.restoreSel(); if (!document.execCommand('cut')) toast(`Gunakan ${kbdLabel('Mod+X')} untuk memotong`); } });
-def('copy', { label: 'Salin', icon: 'content_copy', kbdShow: 'Mod+C', run: () => { E.restoreSel(); if (!document.execCommand('copy')) toast(`Gunakan ${kbdLabel('Mod+C')} untuk menyalin`); } });
-def('paste', { label: 'Tempel', icon: 'content_paste', kbdShow: 'Mod+V', run: async () => { try { const t = await navigator.clipboard.readText(); E.restoreSel(); E.insertText(t); } catch { toast(`Gunakan ${kbdLabel('Mod+V')} untuk menempel`); } } });
+def('cut', { label: 'Potong', icon: 'content_cut', kbdShow: 'Mod+X', run: () => { if (E.selImg?.isConnected) return E.imgCopy?.(E.selImg, true); E.restoreSel(); if (!document.execCommand('cut')) toast(`Gunakan ${kbdLabel('Mod+X')} untuk memotong`); } });
+def('copy', { label: 'Salin', icon: 'content_copy', kbdShow: 'Mod+C', run: () => { if (E.selImg?.isConnected) return E.imgCopy?.(E.selImg, false); E.restoreSel(); if (!document.execCommand('copy')) toast(`Gunakan ${kbdLabel('Mod+C')} untuk menyalin`); } });
+def('paste', { label: 'Tempel', icon: 'content_paste', kbdShow: 'Mod+V', run: () => E.pasteFromMenu() });
 def('pasteplain', { label: 'Tempel tanpa format', icon: 'content_paste_go', kbd: 'Mod+Shift+V', run: async () => { try { const t = await navigator.clipboard.readText(); E.restoreSel(); E.insertPlain(t); } catch { E._plainPaste = true; toast(`Tekan ${kbdLabel('Mod+V')} sekarang untuk menempel tanpa format`); } } });
 def('selectall', { label: 'Pilih semua', icon: 'select_all', kbdShow: 'Mod+A', run: () => { E.body.focus(); const r = document.createRange(); r.selectNodeContents(E.body); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }, passthrough: true });
 def('delete', { label: 'Hapus', icon: 'backspace', run: () => { E.restoreSel(); document.execCommand('delete'); } });

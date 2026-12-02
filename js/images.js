@@ -323,6 +323,10 @@ export function select(img) {
   deselect();
   E.selImg = img;
   img.classList.add('sel');
+  // keyboard focus on the page so Ctrl/⌘+C / X / V reach the editor (dragging prevents the default focus)
+  const ae = document.activeElement;
+  if (E.body.isContentEditable && ae !== E.body && !E.body.contains(ae)) E.body.focus({ preventScroll: true });
+  else if (ae?.matches?.('input, textarea, select')) ae.blur();
   const r = document.createRange();
   r.selectNode(img);
   const s = getSelection(); s.removeAllRanges(); s.addRange(r);
@@ -405,20 +409,33 @@ export function startMove(e, img) {
   e.preventDefault(); e.stopPropagation();
   if (selected() !== img) select(img);
   if (!E.canEdit()) return;
-  const p0 = pt(e), z = E.zoom, g = E.geo;
+  const p0 = pt(e), z = E.zoom, g = E.geo, sc = E.canvas;
   const w = img.offsetWidth, hh = img.offsetHeight;
   const pg0 = +img.dataset.pg || 0, X0 = +img.dataset.x || 0, Y0 = pageBox(pg0).top + (+img.dataset.y || 0);
-  let moved = false;
-  const mv = ev => {
-    const p = pt(ev);
-    const dx = (p.clientX - p0.clientX) / z, dy = (p.clientY - p0.clientY) / z;
-    if (!moved && Math.hypot(dx, dy) * z < 3) return;
-    if (ev.cancelable) ev.preventDefault();
-    if (!moved) { moved = true; E.hist.before(); frame && (frame._busy = true); }
-    let ay = Y0 + dy;
+  const s0 = { x: sc?.scrollLeft || 0, y: sc?.scrollTop || 0 };
+  let moved = false, last = null, alt = false, raf = 0;
+  // Pointer near the top/bottom (or left/right) edge of the view scrolls the pages, so a picture can be
+  // dragged to any other page — the page under the picture's centre becomes its page.
+  const edge = () => {
+    raf = 0;
+    if (!last || !sc) return;
+    const r = sc.getBoundingClientRect(), M = 56, top = r.top + Math.max(M, (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr-h')) || 0) + 30);
+    const sp = d => Math.sign(d) * Math.min(28, Math.ceil(Math.abs(d) / 2.5));
+    let vy = 0, vx = 0;
+    if (last.clientY < top) vy = sp(last.clientY - top); else if (last.clientY > r.bottom - M) vy = sp(last.clientY - (r.bottom - M));
+    if (last.clientX < r.left + M) vx = sp(last.clientX - (r.left + M)); else if (last.clientX > r.right - M) vx = sp(last.clientX - (r.right - M));
+    const y0 = sc.scrollTop, x0 = sc.scrollLeft;
+    if (vy) sc.scrollTop += vy;
+    if (vx) sc.scrollLeft += vx;
+    if (sc.scrollTop !== y0 || sc.scrollLeft !== x0) { place(); raf = requestAnimationFrame(edge); }
+    else if (vy || vx) raf = requestAnimationFrame(edge);
+  };
+  const place = () => {
+    const dx = (last.clientX - p0.clientX + (sc ? sc.scrollLeft - s0.x : 0)) / z, dy = (last.clientY - p0.clientY + (sc ? sc.scrollTop - s0.y : 0)) / z;
+    const ay = Y0 + dy;
     const pg = pageAtY(ay + hh / 2), b = pageBox(pg);
     let x = X0 + dx, y = ay - b.top;
-    if (!ev.altKey) {   // snap to page edges, margins and centre
+    if (!alt) {   // snap to page edges, margins and centre
       const sx = [[0, 0], [g.ML, 0], [b.w - g.MR, w], [b.w, w], [b.w / 2, w / 2]], sy = [[0, 0], [g.MT, 0], [b.h - g.MB, hh], [b.h, hh], [b.h / 2, hh / 2]];
       const T = 6 / z;
       for (const [v, o] of sx) if (Math.abs(x + o - v) < T) { x = v - o; break; }
@@ -432,10 +449,21 @@ export function startMove(e, img) {
     const dim = frame?.querySelector('.dim');
     if (dim) { dim.style.display = ''; dim.textContent = `X ${(x * 2.54 / 96).toFixed(2)} cm · Y ${(y * 2.54 / 96).toFixed(2)} cm · hal. ${pg + 1}`; }
   };
+  const mv = ev => {
+    const p = pt(ev);
+    if (!moved && Math.hypot(p.clientX - p0.clientX, p.clientY - p0.clientY) < 3) return;
+    if (ev.cancelable) ev.preventDefault();
+    if (!moved) { moved = true; E.hist.before(); frame && (frame._busy = true); document.body.classList.add('img-dragging'); }
+    last = { clientX: p.clientX, clientY: p.clientY }; alt = ev.altKey;
+    place();
+    if (!raf) raf = requestAnimationFrame(edge);
+  };
   const up = () => {
     removeEventListener('mousemove', mv); removeEventListener('mouseup', up); removeEventListener('touchmove', mv); removeEventListener('touchend', up);
+    cancelAnimationFrame(raf); raf = 0; last = null;
+    document.body.classList.remove('img-dragging');
     if (frame) { frame._busy = false; frame.querySelector('.dim').style.display = 'none'; }
-    if (moved) { E.changed(); position(); }
+    if (moved) { anchorToPage(img); E.changed(); position(); }
   };
   addEventListener('mousemove', mv); addEventListener('mouseup', up);
   addEventListener('touchmove', mv, { passive: false }); addEventListener('touchend', up);
@@ -667,5 +695,132 @@ export async function replaceSelected(file) {
     if (img.naturalWidth && (img.style.height || isFloat(img))) img.style.height = r1(img.offsetWidth * img.naturalHeight / img.naturalWidth) + 'px';
     E.changed(); if (selected() === img) position();
   });
+}
+/* ---------- Potong / salin / tempel & unduh ---------- */
+// The copied picture keeps its source (data URL), size, layer, page position and rotation, so a paste in this
+// editor gives the same picture back. data-adocs marks it as ours: Chrome's async clipboard drops <meta> tags.
+const srcOf = img => (img.dataset.asset && E.doc.assets[img.dataset.asset]) || img.currentSrc || img.src;
+export function clipHTML(img) {
+  const c = img.cloneNode(false);
+  c.classList.remove('sel');
+  if (!c.className) c.removeAttribute('class');
+  c.setAttribute('src', srcOf(img));
+  for (const k of ['left', 'top', 'z-index', 'rotate', 'scale', '--pg']) c.style.removeProperty(k);
+  if (!c.style.width) c.style.width = r1(img.offsetWidth) + 'px';
+  c.dataset.adocs = '1';
+  return '<meta name="generator" content="amatu-docs">' + c.outerHTML;
+}
+export const isOwnHTML = html => /amatu-docs|data-adocs/.test(html || '');
+async function pngOf(img) {
+  const i = await loadImg(srcOf(img));
+  const c = document.createElement('canvas');
+  c.width = i.naturalWidth || img.offsetWidth; c.height = i.naturalHeight || img.offsetHeight;
+  c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
+  return new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('png')), 'image/png'));
+}
+// Puts the picture on the system clipboard as HTML (for this editor, Word, Gmail…) and as PNG (for chat apps, Paint…).
+async function writeClipboard(img, html) {
+  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') return false;
+  const item = types => new ClipboardItem(types);
+  const text = new Blob([img.alt || ''], { type: 'text/plain' }), hb = new Blob([html], { type: 'text/html' });
+  try { await navigator.clipboard.write([item({ 'text/html': hb, 'text/plain': text, 'image/png': pngOf(img) })]); return true; }
+  catch { try { await navigator.clipboard.write([item({ 'text/html': hb, 'text/plain': text })]); return true; } catch { return false; } }
+}
+// ev = the copy/cut event (Ctrl/⌘+C / X); without it (menu) the async clipboard is used.
+export async function copyImage(img = selected(), { cut = false, ev = null } = {}) {
+  if (!img?.isConnected) return false;
+  const html = clipHTML(img);
+  E.imgClip = html;   // fallback for "Tempel" from the menu when the clipboard cannot be read
+  let ok = false;
+  if (ev?.clipboardData) {
+    ev.preventDefault();
+    ev.clipboardData.setData('text/html', html);
+    ev.clipboardData.setData('text/plain', img.alt || '');
+    ok = true;
+  }
+  const done = writeClipboard(img, html);   // adds the PNG copy (runs after the event's data is stored)
+  if (cut && E.canEdit()) removeImage(img);
+  if (!ok) ok = await done;
+  toast(cut ? 'Gambar dipotong' : 'Gambar disalin');
+  return ok;
+}
+export function removeImage(img) {
+  if (!img?.isConnected) return;
+  if (selected() !== img) select(img);
+  removeSelected();
+}
+// Pastes sanitized HTML. A copied floating picture lands on the caret's page at its old spot (or a little offset
+// when that spot is taken) and is selected; a selected picture is not replaced — the paste goes next to it.
+export function pasteHTML(clean) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = clean;
+  const imgs = [...tpl.content.querySelectorAll('img')];
+  const one = imgs.length === 1 && !tpl.content.textContent.trim() && !tpl.content.querySelector('table, hr, .eq, .chip') ? imgs[0] : null;
+  const sel = selected();
+  if (sel) {
+    const r = document.createRange(); r.setStartAfter(sel); r.collapse(true);
+    deselect();
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    E.lastRange = r.cloneRange(); E.lastEd = E.body;
+  }
+  if (!one || !isFloat(one) || E.doc.page.pageless) {
+    if (one && isFloat(one)) for (const k of ['wrap', 'pg', 'x', 'y', 'z']) delete one.dataset[k];
+    E.insertHTML(tpl.innerHTML);
+    return;
+  }
+  E.restoreSel();
+  const g = E.geo, w = parseFloat(one.style.width) || 200, hh = parseFloat(one.style.height) || w;
+  let pg = sel && isFloat(sel) ? +sel.dataset.pg || 0 : (caretSpot()?.pg ?? (+one.dataset.pg || 0));
+  pg = Math.max(0, Math.min(g.pages.length - 1, pg));
+  const b = pageBox(pg);
+  let x = +one.dataset.x || 0, y = +one.dataset.y || 0;
+  const taken = (x, y) => floats().some(i => (+i.dataset.pg || 0) === pg && Math.abs((+i.dataset.x || 0) - x) < 4 && Math.abs((+i.dataset.y || 0) - y) < 4);
+  for (let n = 0; n < 40 && taken(x, y); n++) { x += 16; y += 16; }
+  x = w <= b.w ? Math.max(0, Math.min(b.w - w, x)) : 0;
+  y = hh <= b.h ? Math.max(0, Math.min(b.h - hh, y)) : 0;
+  const layer = one.dataset.wrap;
+  Object.assign(one.dataset, { pg, x: r1(x), y: r1(y), z: topZ(layer) + 1, adnew: '1' });
+  E.insertHTML(tpl.innerHTML);
+  const img = E.body.querySelector('img[data-adnew]');
+  if (!img) return;
+  delete img.dataset.adnew;
+  fixParent(img);
+  anchorToPage(img);
+  imgStyle(img);
+  E.changed();
+  requestAnimationFrame(() => select(img));
+}
+// Keeps a floating picture's anchor paragraph on the page the picture is shown on (like Word), so editing
+// or deleting text on its old page no longer moves or removes it.
+function anchorToPage(img) {
+  const pg = +img.dataset.pg || 0;
+  const cur = img.parentNode;
+  const blocks = [...E.body.children].filter(el => /^(P|H[1-6])$/.test(el.tagName));
+  const pageOf = el => pageAtY(boxOf(el).top + 1);
+  if (cur && cur !== E.body && blocks.includes(cur) && pageOf(cur) === pg) return;
+  let host = null;
+  for (const el of blocks) { const p = pageOf(el); if (p === pg) { host = el; break; } if (p < pg) host = el; if (p > pg) break; }
+  if (!host || host === cur) return;
+  host.prepend(img);
+  if (cur && cur !== E.body && /^(P|H[1-6])$/.test(cur.tagName) && !cur.childNodes.length) cur.innerHTML = '<br>';
+}
+// Downloads the picture as a file: the current (edited) version, or the original before crop / background / enhance.
+export async function downloadImage(img = selected(), { original = false } = {}) {
+  if (!img) return;
+  const { downloadBlob, safeName, dataURLtoBlob } = await import('./ui.js');
+  const id = original && img.dataset.orig ? img.dataset.orig : img.dataset.asset;
+  const name = safeName(img.alt || E.doc?.title || 'Gambar').replace(/\.(png|jpe?g|gif|webp|svg)$/i, '') || 'Gambar';
+  const ext = t => ({ 'image/jpeg': 'jpg', 'image/svg+xml': 'svg', 'image/gif': 'gif', 'image/webp': 'webp' }[t] || 'png');
+  try {
+    let blob;
+    const d = id && E.doc.assets[id];
+    if (d) blob = dataURLtoBlob(d);
+    else blob = await (await fetch(img.currentSrc || img.src)).blob();
+    downloadBlob(blob, `${name}${original ? ' (asli)' : ''}.${ext(blob.type)}`);
+    toast('Gambar diunduh');
+  } catch {
+    window.open(img.currentSrc || img.src, '_blank', 'noopener');
+    toast('Gambar dibuka di tab baru — simpan dari sana');
+  }
 }
 export { field };
