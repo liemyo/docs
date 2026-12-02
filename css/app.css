@@ -649,9 +649,11 @@ body.img-dragging, body.img-dragging * { cursor: grabbing !important; user-selec
   html, body { background: #fff !important; overflow: visible !important; height: auto !important; }
   .aurora, .ed-top, .ruler, .status, .side, .left-tab, .cmt-col, .findbar, .banner, .wc-chip, .voice, .float-bar, .img-frame, .hf-bar, .toast, .tip, .menu, .dlg-ov, .focus-exit, .home { display: none !important; }
   .ed, .canvas { position: static !important; overflow: visible !important; }
-  .canvas-inner { padding: 0 !important; }
+  /* The editor sizes these to the screen (e.g. 1900 px). Left that wide, Chrome shrinks the whole print to fit the
+     paper, so every page came out smaller and shifted. Print = exactly one page width, anything outside it clipped. */
+  .canvas-inner { padding: 0 !important; width: auto !important; min-height: 0 !important; }
   .zoomer { margin: 0 !important; width: auto !important; height: auto !important; }
-  .pages { position: relative !important; transform: none !important; }
+  .pages { position: relative !important; transform: none !important; overflow: clip !important; }
   .sheet { box-shadow: none !important; border-radius: 0 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .doc-body { opacity: 1 !important; }
   .hf.editing { background: none; border: 0; }
