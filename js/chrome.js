@@ -137,7 +137,8 @@ export function buildEditor() {
   E.canvas.append(E.inner);
 
   // Status bar
-  ui.stPage = h('button', { class: 'st', 'data-tip': 'Buka garis besar', onclick: () => run('outline') });
+  ui.stPage = h('button', { class: 'st', 'data-tip': 'Tampilkan halaman', onclick: () => run('pages') });
+  ui.leftTab = h('button', { class: 'left-tab glass refract', 'data-tip': 'Tampilkan halaman', 'aria-label': 'Tampilkan halaman', onclick: () => run('pages') }, icon('view_agenda'));
   ui.stWords = h('button', { class: 'st', 'data-tip': 'Jumlah kata', onclick: () => run('wordcount') });
   ui.stLang = h('button', { class: 'st hide-sm', 'data-tip': 'Bahasa dokumen' });
   ui.stLang.onclick = () => toggleMenu(ui.stLang, () => [{ label: 'Bahasa Indonesia', checked: () => E.doc.lang !== 'en', run: () => E.setLang('id') }, { label: 'English', checked: () => E.doc.lang === 'en', run: () => E.setLang('en') }], { side: 'above' });
@@ -153,7 +154,7 @@ export function buildEditor() {
   ui.wc = h('div', { class: 'wc-chip glass', hidden: true, onclick: () => run('wordcount') });
   ui.focusExit = h('button', { class: 'btn btn-tonal focus-exit glass', onclick: () => E.toggleFocus(false) }, icon('close_fullscreen'), 'Keluar mode fokus');
 
-  root.append(E.canvas, ui.top, ui.status, ui.wc, ui.focusExit);
+  root.append(E.canvas, ui.top, ui.leftTab, ui.status, ui.wc, ui.focusExit);
   E.root = root;
   return root;
 }

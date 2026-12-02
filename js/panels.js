@@ -3,23 +3,36 @@ import { E, Prefs, savePrefs, me } from './state.js';
 import { h, icon, toast, fmtWhen, fmtFull, ask, confirmDlg, toggleMenu, uid, field, select } from './ui.js';
 import { Store } from './store.js';
 import { commentsPanel, suggestionsPanel } from './review.js';
+import { renderPages, markCurrentPage } from './pages.js';
 
-/* ---------------- Outline ---------------- */
-export function toggleOutline(force) {
-  const on = force ?? !E.view.outline;
-  E.view.outline = on; Prefs.outline = on; savePrefs();
-  if (on) {
-    if (!E.left) {
-      E.left = h('aside', { class: 'side left glass refract', 'aria-label': 'Garis besar dokumen' });
-      E.root.append(E.left);
-    }
-    refreshOutline(true);
+/* ---------------- Left panel: pages (thumbnails) / outline ---------------- */
+export function setLeft(kind) {
+  if (kind && E.view.left === kind && E.left) return;
+  E.view.left = kind || null; E.view.outline = kind === 'outline';
+  Prefs.left = kind || ''; Prefs.outline = kind === 'outline'; savePrefs();
+  if (kind) {
+    if (!E.left) { E.left = h('aside', { class: 'side left glass refract' }); E.root.append(E.left); }
+    E.left.dataset.kind = kind;
+    E.left.setAttribute('aria-label', kind === 'pages' ? 'Halaman' : 'Garis besar dokumen');
+    if (kind === 'pages') { olSig = ''; renderPages(leftHead()); }
+    else refreshOutline(true);
   } else { E.left?.remove(); E.left = null; }
+  E.ui?.leftTab?.classList.toggle('hidden', !!kind);
   E.layout();
+}
+E.setLeft = setLeft;
+export function toggleOutline(force) { setLeft((force ?? E.view.left !== 'outline') ? 'outline' : null); }
+export function togglePages(force) { setLeft((force ?? E.view.left !== 'pages') ? 'pages' : null); }
+function leftHead() {
+  const k = E.view.left;
+  const tab = (id, label, ic) => h('button', { class: 'sd-tab' + (k === id ? ' on' : ''), role: 'tab', 'aria-selected': k === id ? 'true' : 'false', onclick: () => setLeft(id) }, icon(ic), label);
+  return h('div', { class: 'side-h' },
+    h('div', { class: 'sd-tabs', role: 'tablist' }, tab('pages', 'Halaman', 'view_agenda'), tab('outline', 'Garis besar', 'toc')),
+    h('button', { class: 'ib sm', 'aria-label': 'Tutup panel kiri', onclick: () => setLeft(null) }, icon('close')));
 }
 let olSig = '';
 export function refreshOutline(force) {
-  if (!E.left) return;
+  if (!E.left || E.view.left !== 'outline') return;
   const heads = [...E.body.querySelectorAll('h1,h2,h3,h4,h5,h6,p.title')].filter(x => x.textContent.trim());
   const sig = heads.map(x => x.tagName + x.textContent).join('|') + E.doc.summary;
   if (sig === olSig && !force) return markCurrent();
@@ -28,7 +41,7 @@ export function refreshOutline(force) {
   sum.addEventListener('input', () => { E.doc.summary = sum.value; E.changed({ noHist: true }); });
   const min = Math.min(...heads.map(x => x.tagName === 'P' ? 1 : +x.tagName[1]), 6);
   E.left.replaceChildren(
-    h('div', { class: 'side-h' }, h('span', { class: 't' }, 'Garis besar dokumen'), h('button', { class: 'ib sm', 'aria-label': 'Tutup garis besar', onclick: () => toggleOutline(false) }, icon('close'))),
+    leftHead(),
     h('div', { class: 'side-b' },
       h('div', { class: 'ol-sum' }, h('div', { class: 'lbl' }, 'Ringkasan'), sum),
       h('div', { class: 'ol-sum' }, h('div', { class: 'lbl' }, 'Garis besar')),
@@ -40,7 +53,8 @@ export function refreshOutline(force) {
   markCurrent();
 }
 export function markCurrent() {
-  if (!E.left?._heads) return;
+  if (E.view.left === 'pages') return markCurrentPage();
+  if (!E.left?._heads || E.view.left !== 'outline') return;
   const lim = E.canvas.getBoundingClientRect().top + parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr-h')) + 60;
   let cur = -1;
   E.left._heads.forEach((x, i) => { if (x.getBoundingClientRect().top < lim + 40) cur = i; });

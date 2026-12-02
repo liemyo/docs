@@ -74,7 +74,8 @@ def('mode-suggest', { label: 'Menyarankan', icon: 'rate_review', desc: 'Pengedit
 def('mode-view', { label: 'Melihat', icon: 'visibility', desc: 'Baca atau cetak dokumen akhir', run: () => E.setMode('view'), checked: () => E.mode === 'view' });
 def('pageless', { label: 'Tampilkan tata letak cetak', icon: 'description', checked: () => !E.doc.page.pageless, run: () => E.togglePageless() });
 def('ruler', { label: 'Tampilkan penggaris', icon: 'straighten', checked: () => E.view.ruler, run: () => { E.view.ruler = !E.view.ruler; Prefs.ruler = E.view.ruler; savePrefs(); E.applyView(); } });
-def('outline', { label: 'Tampilkan garis besar', icon: 'toc', kbd: 'Mod+Alt+A', checked: () => E.view.outline, run: () => P.toggleOutline() });
+def('pages', { label: 'Tampilkan halaman (pratinjau)', icon: 'view_agenda', kbd: 'Mod+Alt+Shift+P', checked: () => E.view.left === 'pages', run: () => P.togglePages() });
+def('outline', { label: 'Tampilkan garis besar', icon: 'toc', kbd: 'Mod+Alt+A', checked: () => E.view.left === 'outline', run: () => P.toggleOutline() });
 def('np', { label: 'Tampilkan karakter non-cetak', icon: 'format_paragraph', kbd: 'Mod+Shift+P', checked: () => E.view.np, run: () => { E.view.np = !E.view.np; E.body.classList.toggle('show-np', E.view.np); E.paginate(); } });
 def('focus', { label: 'Mode fokus', icon: 'center_focus_strong', checked: () => E.root.classList.contains('focus'), run: () => E.toggleFocus() });
 def('fullscreen', { label: 'Layar penuh', icon: 'fullscreen', checked: () => !!document.fullscreenElement, run: () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); } });
@@ -262,7 +263,7 @@ export const MENUS = [
     sub('Keamanan', 'lock', ['lock-set', 'lock-now', 'lock-off']), '-',
     'pagesetup', 'print') },
   { id: 'edit', label: 'Edit', items: () => I_('undo', 'redo', '-', 'cut', 'copy', 'paste', 'pasteplain', '-', 'selectall', 'delete', '-', 'replace') },
-  { id: 'view', label: 'Tampilan', items: () => I_(sub('Mode', 'edit', ['mode-edit', 'mode-suggest', 'mode-view']), '-', 'pageless', 'ruler', 'outline', 'np', '-', sub('Zoom', 'zoom_in', ['zoom-fit', '-', 'zoom-50', 'zoom-75', 'zoom-90', 'zoom-100', 'zoom-125', 'zoom-150', 'zoom-200', '-', 'zoomin', 'zoomout']), '-', 'focus', 'fullscreen', 'compact', '-', 'theme', 'darkpaper') },
+  { id: 'view', label: 'Tampilan', items: () => I_(sub('Mode', 'edit', ['mode-edit', 'mode-suggest', 'mode-view']), '-', 'pageless', 'ruler', 'pages', 'outline', 'np', '-', sub('Zoom', 'zoom_in', ['zoom-fit', '-', 'zoom-50', 'zoom-75', 'zoom-90', 'zoom-100', 'zoom-125', 'zoom-150', 'zoom-200', '-', 'zoomin', 'zoomout']), '-', 'focus', 'fullscreen', 'compact', '-', 'theme', 'darkpaper') },
   { id: 'insert', label: 'Sisipkan', items: () => I_(
     sub('Gambar', 'image', ['img-upload', 'img-url', 'img-camera']),
     { label: 'Tabel', icon: 'table', enabled: editing, sub: () => [{ el: () => tableGrid((r, c) => T.insertTable(r, c)) }], subCls: 'pop' },

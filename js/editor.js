@@ -22,6 +22,7 @@ import { initRuler, drawRuler, updateMarkers } from './ruler.js';
 import { refreshFind, findOpen, closeFind } from './find.js';
 import { enterHF, exitHF } from './hf.js';
 import { countText } from './dialogs.js';
+import { refreshPagesSoon } from './pages.js';
 
 const INLINE = /^(SPAN|B|I|U|S|A|STRONG|EM|SUB|SUP|BR|IMG|FONT|CODE|MARK|INS|DEL|STRIKE)$/;
 const BLOCKY = /^(P|H[1-6]|UL|OL|TABLE|BLOCKQUOTE|PRE|HR|DIV)$/;
@@ -31,7 +32,7 @@ const listen = (t, ev, fn, o) => { t.addEventListener(ev, fn, o); off.push(() =>
 /* ---------------- History ---------------- */
 const H = E.hist = {
   u: [], r: [], grp: null, t: 0, max: 250,
-  snap() { return { html: E.body.innerHTML, sel: selPath() }; },
+  snap() { return { html: E.body.innerHTML, sel: selPath(), orient: E.doc?.page?.orient }; },
   push(s) { this.u.push(s); if (this.u.length > this.max) this.u.shift(); this.r.length = 0; },
   typing(kind) {
     if (this.grp !== kind) { this.flush(); this.push(this.snap()); this.grp = kind; }
@@ -42,7 +43,7 @@ const H = E.hist = {
   before() { if (E.previewing) return; this.flush(); this.push(this.snap()); },
   undo() { this.flush(); const s = this.u.pop(); if (!s) return; this.r.push(this.snap()); this.apply(s); },
   redo() { this.flush(); const s = this.r.pop(); if (!s) return; this.u.push(this.snap()); this.apply(s); },
-  apply(s) { Img.deselect(); E.body.innerHTML = s.html; E.body.querySelectorAll('img.sel').forEach(i => { i.classList.remove('sel'); if (!i.className) i.removeAttribute('class'); }); setSelPath(s.sel); E.changed(); E.updateToolbar(); },
+  apply(s) { Img.deselect(); if (s.orient && E.doc.page.orient !== s.orient) E.doc.page.orient = s.orient; E.body.innerHTML = s.html; E.body.querySelectorAll('img.sel').forEach(i => { i.classList.remove('sel'); if (!i.className) i.removeAttribute('class'); }); setSelPath(s.sel); E.changed(); E.updateToolbar(); },
   reset() { this.u = []; this.r = []; this.flush(); },
 };
 function nodePath(n) {
@@ -235,6 +236,7 @@ E.paginateNow = () => {
   if (!E.doc || E.dead) return;
   paginateNow();
   if (N.renderTocs()) paginateNow();
+  refreshPagesSoon();
 };
 const saveSoon = debounce(() => E.save(), 700);
 const uiSoon = debounce(() => {
@@ -827,7 +829,7 @@ export async function openEditor(root, id, app) {
   normalizeDoc(doc);
   Object.assign(E, { doc, dead: false, mode: doc.trashed ? 'view' : 'edit', previewing: null, draft: null, activeC: null, paint: null, pendingSize: null, lastRange: null, lastEd: null, hfEditing: null, selImg: null, dirty: false, lastVersion: null, left: null, right: null, app, _wc: null, printing: false });
   E.assets = new Map();
-  E.view = { ruler: Prefs.ruler, outline: false, np: false, panel: null, cmtFits: true };
+  E.view = { ruler: Prefs.ruler, outline: false, left: null, np: false, panel: null, cmtFits: true };
   E.zoom = 1;
   E.zoomFit = innerWidth < 900;
   const el = buildEditor();
@@ -847,7 +849,7 @@ export async function openEditor(root, id, app) {
   initRuler();
   layoutToolbar();
   E.applyView();
-  if (Prefs.outline) P.toggleOutline(true);
+  { const lk = Prefs.left ?? (Prefs.outline ? 'outline' : ''); if (lk === 'pages' || lk === 'outline') P.setLeft(lk); }
   N.renderEquations();
   if (doc.citations.length) P.updateCitations();
   document.fonts?.ready.then(() => { if (!E.dead) { layoutToolbar(); E.paginateNow(); E.layout(); } });
