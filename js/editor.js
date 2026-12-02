@@ -210,7 +210,7 @@ E.hydrate = html => {
 };
 E.serialize = () => {
   const c = E.body.cloneNode(true);
-  c.querySelectorAll('[style]').forEach(el => { el.style.removeProperty('--pg'); el.style.removeProperty('--sx'); if (!el.getAttribute('style')) el.removeAttribute('style'); });
+  c.querySelectorAll('[style]').forEach(el => { for (const k of ['--pg', '--sx', '--sxl', '--sxr']) el.style.removeProperty(k); if (!el.getAttribute('style')) el.removeAttribute('style'); });
   c.querySelectorAll('img[data-asset]').forEach(i => i.setAttribute('src', ''));
   c.querySelectorAll('.eq').forEach(x => x.replaceChildren());
   c.querySelectorAll('.cell-sel, .on, .sel').forEach(x => { x.classList.remove('cell-sel', 'on', 'sel'); if (!x.className) x.removeAttribute('class'); });
@@ -348,6 +348,23 @@ E.setZoom = v => {
   E.canvas.scrollTop = frac * E.canvas.scrollHeight - E.canvas.clientHeight / 3;
   updateToolbar();
 };
+// Zoom to z keeping the paper point under the pointer (cx, cy) in place — trackpad pinch / Ctrl+scroll.
+E.zoomAt = (z, cx, cy) => {
+  const c = E.canvas, z0 = E.zoom;
+  z = Math.max(.3, Math.min(3, Math.round(z * 1000) / 1000));
+  if (Math.abs(z - z0) < .0005 && !E.zoomFit) return;
+  const cr = c.getBoundingClientRect();
+  if (cx == null) { cx = cr.left + c.clientWidth / 2; cy = cr.top + c.clientHeight / 2; }
+  const zr = E.zoomer.getBoundingClientRect();
+  const px = (cx - zr.left) / z0, py = (cy - zr.top) / z0;
+  E.zoomFit = false; E.zoom = z;
+  if (E.doc.page.pageless) E.paginateNow();
+  E.layout();
+  const zr2 = E.zoomer.getBoundingClientRect();
+  c.scrollLeft += zr2.left + px * z - cx;
+  c.scrollTop += zr2.top + py * z - cy;
+  updateToolbar();
+};
 E.applyView = () => {
   E.root.classList.toggle('no-ruler', !E.view.ruler);
   E.root.classList.toggle('pageless', !!E.doc.page.pageless);
@@ -481,7 +498,7 @@ function onKeyDown(e) {
 function setClipboard(e, r) {
   const d = document.createElement('div');
   d.append(r.cloneContents());
-  d.querySelectorAll('[style]').forEach(el => { el.style.removeProperty('--pg'); if (!el.getAttribute('style')) el.removeAttribute('style'); });
+  d.querySelectorAll('[style]').forEach(el => { for (const k of ['--pg', '--sx', '--sxl', '--sxr']) el.style.removeProperty(k); if (!el.getAttribute('style')) el.removeAttribute('style'); });
   d.querySelectorAll('img[data-asset]').forEach(i => { const v = E.doc.assets[i.dataset.asset]; if (v) i.setAttribute('src', v); });
   d.querySelectorAll('.cell-sel,.sel,.on').forEach(x => x.classList.remove('cell-sel', 'sel', 'on'));
   e.clipboardData.setData('text/html', '<meta name="generator" content="amatu-docs">' + d.innerHTML);
@@ -798,7 +815,25 @@ function bind() {
   listen(b, 'mousedown', () => { E.pendingSize = null; });
   listen(b, 'mousedown', onImgDown, true);
   listen(b, 'dragstart', e => { if (e.target.tagName === 'IMG' && Img.isFloat(e.target)) e.preventDefault(); });
-  listen(E.canvas, 'wheel', e => { const img = Img.selected(); if (!img || !(e.ctrlKey || e.metaKey)) return; const r = img.getBoundingClientRect(); if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) Img.onWheel(e); }, { passive: false });
+  // Trackpad pinch (Chrome/Edge/Firefox send it as Ctrl+wheel) or Ctrl/⌘+scroll = zoom the paper around the pointer;
+  // over a selected picture it zooms that picture instead. Safari sends gesture* events.
+  let pinch = null;
+  const pinchFlush = () => { const q = pinch; pinch = null; if (q) E.zoomAt(E.zoom * q.k, q.x, q.y); };
+  listen(E.canvas, 'wheel', e => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const img = Img.selected();
+    if (img) { const r = img.getBoundingClientRect(); if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) { Img.onWheel(e); return; } }
+    e.preventDefault();
+    const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+    const k = Math.exp(-Math.max(-60, Math.min(60, d)) * (e.ctrlKey && !e.metaKey && Math.abs(d) < 50 ? .012 : .004));
+    if (!pinch) { pinch = { k: 1 }; requestAnimationFrame(pinchFlush); }
+    pinch.k *= k; pinch.x = e.clientX; pinch.y = e.clientY;
+  }, { passive: false });
+  let gz = 0;
+  listen(E.canvas, 'gesturestart', e => { e.preventDefault(); gz = E.zoom; }, { passive: false });
+  let gp = null;
+  listen(E.canvas, 'gesturechange', e => { e.preventDefault(); if (!gz) gz = E.zoom; if (!gp) requestAnimationFrame(() => { const q = gp; gp = null; if (q) E.zoomAt(q.z, q.x, q.y); }); gp = { z: gz * e.scale, x: e.clientX, y: e.clientY }; }, { passive: false });
+  listen(E.canvas, 'gestureend', e => { e.preventDefault(); gz = 0; }, { passive: false });
   listen(b, 'mouseup', () => { if (E.paint) setTimeout(() => F.applyPaint(), 0); });
   listen(b, 'load', e => { if (e.target.tagName === 'IMG') E.paginate(); }, true);
   listen(E.fg, 'dblclick', e => { const r = e.target.closest('.hf'); if (r && E.canEdit()) enterHF(r.dataset.kind, +r.dataset.p); });

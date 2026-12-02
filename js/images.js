@@ -41,7 +41,7 @@ function caretSpot() {
   const pr = E.pages.getBoundingClientRect(), z = E.zoom;
   const X = (rect.left - pr.left) / z, Y = (rect.top - pr.top) / z;
   const pg = pageAtY(Y), b = pageBox(pg);
-  return { pg, x: X, y: Y - b.top };
+  return { pg, x: X - (b.x || 0), y: Y - b.top };
 }
 
 // Images are placed BEHIND the text by default (like a picture "Di belakang teks" in Word / Google Docs),
@@ -195,7 +195,7 @@ export function setMode(mode, img = selected()) {
       const b = boxOf(img), pg = pageAtY(b.top + b.h / 2), pb = pageBox(pg);
       img.classList.remove('wrap-l', 'wrap-r', 'break');
       if (!img.className) img.removeAttribute('class');
-      Object.assign(img.dataset, { pg, x: r1(Math.max(0, Math.min(pb.w - b.w, b.left))), y: r1(Math.max(0, Math.min(pb.h - b.h, b.top - pb.top))) });
+      Object.assign(img.dataset, { pg, x: r1(Math.max(0, Math.min(pb.w - b.w, b.left - (pb.x || 0)))), y: r1(Math.max(0, Math.min(pb.h - b.h, b.top - pb.top))) });
       img.style.width = r1(b.w) + 'px'; img.style.height = r1(b.h) + 'px';
     }
     img.dataset.wrap = mode;
@@ -240,7 +240,7 @@ function setLayer(img, layer) {
     const b = boxOf(img), pg = pageAtY(b.top + b.h / 2), pb = pageBox(pg);
     img.classList.remove('wrap-l', 'wrap-r', 'break');
     if (!img.className) img.removeAttribute('class');
-    Object.assign(img.dataset, { pg, x: r1(Math.max(0, Math.min(pb.w - b.w, b.left))), y: r1(Math.max(0, Math.min(pb.h - b.h, b.top - pb.top))) });
+    Object.assign(img.dataset, { pg, x: r1(Math.max(0, Math.min(pb.w - b.w, b.left - (pb.x || 0)))), y: r1(Math.max(0, Math.min(pb.h - b.h, b.top - pb.top))) });
     img.style.width = r1(b.w) + 'px'; img.style.height = r1(b.h) + 'px';
     fixParent(img);
   }
@@ -411,7 +411,7 @@ export function startMove(e, img) {
   if (!E.canEdit()) return;
   const p0 = pt(e), z = E.zoom, g = E.geo, sc = E.canvas;
   const w = img.offsetWidth, hh = img.offsetHeight;
-  const pg0 = +img.dataset.pg || 0, X0 = +img.dataset.x || 0, Y0 = pageBox(pg0).top + (+img.dataset.y || 0);
+  const pg0 = +img.dataset.pg || 0, X0 = (pageBox(pg0).x || 0) + (+img.dataset.x || 0), Y0 = pageBox(pg0).top + (+img.dataset.y || 0);
   const s0 = { x: sc?.scrollLeft || 0, y: sc?.scrollTop || 0 };
   let moved = false, last = null, alt = false, raf = 0;
   // Pointer near the top/bottom (or left/right) edge of the view scrolls the pages, so a picture can be
@@ -434,7 +434,7 @@ export function startMove(e, img) {
     const dx = (last.clientX - p0.clientX + (sc ? sc.scrollLeft - s0.x : 0)) / z, dy = (last.clientY - p0.clientY + (sc ? sc.scrollTop - s0.y : 0)) / z;
     const ay = Y0 + dy;
     const pg = pageAtY(ay + hh / 2), b = pageBox(pg);
-    let x = X0 + dx, y = ay - b.top;
+    let x = X0 + dx - (b.x || 0), y = ay - b.top;
     if (!alt) {   // snap to page edges, margins and centre
       const sx = [[0, 0], [g.ML, 0], [b.w - g.MR, w], [b.w, w], [b.w / 2, w / 2]], sy = [[0, 0], [g.MT, 0], [b.h - g.MB, hh], [b.h, hh], [b.h / 2, hh / 2]];
       const T = 6 / z;
@@ -705,7 +705,7 @@ export function clipHTML(img) {
   c.classList.remove('sel');
   if (!c.className) c.removeAttribute('class');
   c.setAttribute('src', srcOf(img));
-  for (const k of ['left', 'top', 'z-index', 'rotate', 'scale', '--pg']) c.style.removeProperty(k);
+  for (const k of ['left', 'top', 'z-index', 'rotate', 'scale', '--pg', '--sx', '--sxl', '--sxr']) c.style.removeProperty(k);
   if (!c.style.width) c.style.width = r1(img.offsetWidth) + 'px';
   c.dataset.adocs = '1';
   return '<meta name="generator" content="amatu-docs">' + c.outerHTML;

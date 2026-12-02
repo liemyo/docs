@@ -144,7 +144,7 @@ export function prepPrint() {
     printBox = h('div', { class: 'print-pages' });
     const H = E.pages.style.height;
     for (const p of ps) {
-      const inner = h('div', { class: 'pp-in', style: { top: -p.top + 'px', width: g.PW + 'px', height: H } });
+      const inner = h('div', { class: 'pp-in', style: { top: -p.top + 'px', left: -(p.x || 0) + 'px', width: g.PW + 'px', height: H } });
       const body = E.body.cloneNode(true);
       body.removeAttribute('contenteditable');
       body.querySelectorAll('.sel').forEach(x => x.classList.remove('sel'));

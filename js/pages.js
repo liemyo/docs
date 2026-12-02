@@ -87,12 +87,12 @@ function draw(i) {
   const p = g.pages[i], s = scaleOf(p);
   const stage = h('div', { class: 'pg-stage', inert: '', style: { width: p.w + 'px', height: p.h + 'px', transform: `scale(${s})` } });
   const sheet = E.bg.children[i]?.cloneNode(true);
-  if (sheet) { sheet.style.top = '0'; sheet.style.boxShadow = 'none'; stage.append(sheet); }
+  if (sheet) { sheet.style.top = '0'; sheet.style.left = '0'; sheet.style.boxShadow = 'none'; stage.append(sheet); }
   stage.append(pageBody(i, p));
   const pf = [...E.fg.children].find(c => +c.dataset.p === i);
   if (pf) {
     const c = pf.cloneNode(true);
-    c.style.top = '0';
+    c.style.top = '0'; c.style.left = '0';
     c.querySelectorAll('[contenteditable]').forEach(x => x.removeAttribute('contenteditable'));
     c.querySelectorAll('.editing').forEach(x => x.classList.remove('editing'));
     stage.append(h('div', { class: 'sheets-fg' }, c));
@@ -123,7 +123,7 @@ function pageBody(i, p) {
   const g = E.geo;
   const b = E.body.cloneNode(false);
   for (const a of ['contenteditable', 'role', 'aria-multiline', 'aria-label', 'spellcheck', 'id']) b.removeAttribute(a);
-  b.style.position = 'absolute'; b.style.left = '0'; b.style.top = -p.top + 'px'; b.style.minHeight = '';
+  b.style.position = 'absolute'; b.style.left = -(p.x || 0) + 'px'; b.style.top = -p.top + 'px'; b.style.minHeight = '';
   let first = null;
   for (const c of E.body.children) {
     if (c.matches(FLOAT)) continue;

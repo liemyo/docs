@@ -22,8 +22,9 @@
 .doc-root :is(p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, ul, ol, table, hr, div, figure) {
   margin-top: calc(var(--sb, var(--sbd, 0pt)) + var(--pg, 0px));
   margin-bottom: var(--sa, var(--sad, 0pt));
-  margin-right: var(--sx, 0px);
 }
+/* blocks on a narrower page of a mixed portrait/landscape document: centred inside the widest page */
+.doc-root [style*="--sxl"] { margin-left: var(--sxl) !important; margin-right: var(--sxr) !important; }
 .doc-root p { --sbd: var(--n-sb, 0pt); --sad: var(--n-sa, 0pt); }
 .doc-root :is(ul, ol) :is(ul, ol) { margin-top: 0; margin-bottom: 0; }
 .doc-root li > p { margin: 0; }

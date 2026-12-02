@@ -5,6 +5,7 @@ import { h } from './ui.js';
 import { paperPx, cm2px } from './docmodel.js';
 
 const SEP_H = 14;
+export const SX_PROPS = ['--pg', '--sx', '--sxl', '--sxr'];
 
 export function geometry() {
   const p = E.doc.page;
@@ -17,11 +18,11 @@ export function geometry() {
     GAP: E.printing ? 0 : 16, HD: cm2px(p.hfDist ?? 1.27), pageless,
     base: p.orient === 'landscape' ? 'landscape' : 'portrait', dims: { portrait: [Math.min(sz.w, sz.h), Math.max(sz.w, sz.h)], landscape: [Math.max(sz.w, sz.h), Math.min(sz.w, sz.h)] },
   };
-  g.pages = [{ top: 0, w: PW, h: PH, o: g.base }];
+  g.pages = [{ top: 0, x: 0, w: PW, h: PH, o: g.base }];
   if (pageless) {
     const avail = Math.max(360, (E.canvas?.clientWidth || 1000) / (E.zoom || 1) - 48);
     g.PW = Math.min(avail, 1040); g.ML = g.MR = Math.min(72, g.PW * .07); g.MT = 48; g.MB = 72;
-    g.pages = [{ top: 0, w: g.PW, h: 1e7, o: g.base }];
+    g.pages = [{ top: 0, x: 0, w: g.PW, h: 1e7, o: g.base }];
   }
   return g;
 }
@@ -77,7 +78,8 @@ function hfHeight(kind, width) {
 
 // Section orientation: <hr class="pb sb" data-o="landscape|portrait"> starts a new page whose section
 // (and every page after it, until the next section break) uses that orientation.
-// Pages are stacked top-to-bottom, left-aligned; body width = widest page, narrower pages get --sx right margin.
+// Pages are stacked top-to-bottom and CENTRED on one vertical axis: body width = widest page, a narrower page
+// sits x = (W - w) / 2 in, and its blocks get --sx (width taken away) split as --sxl / --sxr side margins.
 export function paginateNow() {
   if (!E.doc || !E.body) return;
   const g = E.geo = geometry();
@@ -89,7 +91,7 @@ export function paginateNow() {
   }
   const body = E.body;
   for (const el of body.querySelectorAll('[style*="--pg"], [style*="--sx"]')) {
-    el.style.removeProperty('--pg'); el.style.removeProperty('--sx');
+    for (const k of SX_PROPS) el.style.removeProperty(k);
     if (!el.getAttribute('style')) el.removeAttribute('style');
   }
   const us = units();
@@ -105,7 +107,13 @@ export function paginateNow() {
     g.PW = W; g.mixed = true;
     for (const el of us) {
       const sx = W - g.dims[orientOf.get(el)][0];
-      if (sx > 0) el.style.setProperty('--sx', sx + 'px');
+      if (sx > 0) {
+        // own indents (inline margin-left/right) are kept and added on top of the centring offset
+        const side = v => v === 'auto' ? 'auto' : v ? `calc(${sx / 2}px + ${v})` : sx / 2 + 'px';
+        el.style.setProperty('--sx', sx + 'px');
+        el.style.setProperty('--sxl', side(el.style.marginLeft));
+        el.style.setProperty('--sxr', side(el.style.marginRight));
+      }
     }
   }
   body.style.width = g.PW + 'px';
@@ -122,7 +130,7 @@ export function paginateNow() {
   }
   const pages = g.pages = [];
   let cur = g.base;
-  const addPage = () => { const l = pages[pages.length - 1], [w, hh] = g.dims[cur]; pages.push({ top: l ? l.top + l.h + g.GAP : 0, w, h: hh, o: cur }); };
+  const addPage = () => { const l = pages[pages.length - 1], [w, hh] = g.dims[cur]; pages.push({ top: l ? l.top + l.h + g.GAP : 0, x: Math.max(0, (g.PW - w) / 2), w, h: hh, o: cur }); };
   addPage();
   const idxAt = y => {   // page index for y, growing the page list in the current section as needed
     while (y >= pages[pages.length - 1].top + pages[pages.length - 1].h + g.GAP) addPage();
@@ -186,7 +194,7 @@ export function imgStyle(img) {
   if (!fl) { img.style.left = img.style.top = img.style.zIndex = ''; }
   else {
     const pages = E.geo.pages, pg = Math.max(0, Math.min(pages.length - 1, +img.dataset.pg || 0));
-    img.style.left = (+img.dataset.x || 0) + 'px';
+    img.style.left = ((pages[pg].x || 0) + (+img.dataset.x || 0)) + 'px';
     img.style.top = (pages[pg].top + (+img.dataset.y || 0)) + 'px';
     const z = Math.max(-999, Math.min(999, +img.dataset.z || 0));
     img.style.zIndex = img.dataset.wrap === 'behind' ? String(-1000 + z) : String(1000 + z);
@@ -232,6 +240,7 @@ export function renderSheets(force = false) {
   while (bg.childElementCount < n) bg.append(h('div', { class: 'sheet' }));
   [...bg.children].forEach((s, i) => {
     s.style.top = P(i).top + 'px';
+    s.style.left = (P(i).x || 0) + 'px';
     s.style.width = (g.pageless ? g.PW : P(i).w) + 'px';
     s.style.height = (g.pageless ? totalH : P(i).h) + 'px';
     s.dataset.o = P(i).o;
@@ -251,9 +260,9 @@ export function renderSheets(force = false) {
   [...fg.children].forEach(c => { if (c !== keep && !(activeNote && c.contains(activeNote))) c.remove(); });
   for (let i = 0; i < n; i++) {
     const existing = [...fg.children].find(c => +c.dataset.p === i);
-    if (existing && existing.dataset.w == P(i).w) { existing.style.top = P(i).top + 'px'; positionNotes(existing, i); continue; }
+    if (existing && existing.dataset.w == P(i).w) { existing.style.top = P(i).top + 'px'; existing.style.left = (P(i).x || 0) + 'px'; positionNotes(existing, i); continue; }
     existing?.remove();
-    const pf = h('div', { class: 'pfg', dataset: { p: i, w: P(i).w }, style: { position: 'absolute', left: 0, top: P(i).top + 'px', width: (g.pageless ? g.PW : P(i).w) + 'px', height: (g.pageless ? totalH : P(i).h) + 'px' } });
+    const pf = h('div', { class: 'pfg', dataset: { p: i, w: P(i).w }, style: { position: 'absolute', left: (P(i).x || 0) + 'px', top: P(i).top + 'px', width: (g.pageless ? g.PW : P(i).w) + 'px', height: (g.pageless ? totalH : P(i).h) + 'px' } });
     if (!g.pageless) {
       const hdr = h('div', { class: 'hf hdr', dataset: { kind: 'header', p: i }, style: { height: g.MT + 'px', padding: `${g.HD}px ${g.MR}px 0 ${g.ML}px` } }, h('div', { class: 'hf-in doc-root', html: hfHtml('header', i) }));
       const ftr = h('div', { class: 'hf ftr', dataset: { kind: 'footer', p: i }, style: { height: g.MB + 'px', padding: `0 ${g.MR}px ${g.HD}px ${g.ML}px` } }, h('div', { class: 'hf-in doc-root', html: hfHtml('footer', i) }));
