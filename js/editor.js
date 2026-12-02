@@ -639,17 +639,57 @@ function openImage(img) {
 function onImgDown(e) {
   if (e.button !== 0 || E.hfEditing) return;
   const t = e.target;
+  if ((e.shiftKey || e.metaKey) && Img.selected() && E.mode !== 'view') {   // Shift / ⌘ + klik = pilih banyak gambar
+    const im = t.tagName === 'IMG' && E.body.contains(t) ? t : Img.hitFloat(e);
+    if (im) { e.preventDefault(); e.stopPropagation(); E._imgDown = true; Img.toggleSel(im); return; }
+  }
   const img = t.tagName === 'IMG' && Img.isFloat(t) ? t : t.tagName !== 'IMG' ? Img.hitFloat(e) : null;
   if (!img) return;
   E._imgDown = true;
   Img.startMove(e, img);
 }
+function alignItems(list) {
+  const A = (k, label, ic) => ({ label, icon: ic, run: () => Img.align(k, list), enabled: () => E.canEdit() && list.filter(Img.isFloat).length >= (k[0] === 'd' ? 3 : 2) });
+  return [A('l', 'Rata kiri', 'align_horizontal_left'), A('c', 'Rata tengah', 'align_horizontal_center'), A('r', 'Rata kanan', 'align_horizontal_right'),
+    { sep: true }, A('t', 'Rata atas', 'align_vertical_top'), A('m', 'Rata tengah (vertikal)', 'align_vertical_center'), A('b', 'Rata bawah', 'align_vertical_bottom'),
+    { sep: true }, A('dh', 'Sebarkan horizontal (jarak sama)', 'horizontal_distribute'), A('dv', 'Sebarkan vertikal (jarak sama)', 'vertical_distribute')];
+}
+E.imgAlignMenu = (e, list) => openMenu({ x: e.clientX, y: e.clientY }, alignItems(list));
+// Right-click on a picture that is part of a Shift+click selection or a group.
+function multiImageMenu(e, list) {
+  const ed = E.canEdit(), n = list.length, lk = list.every(Img.isLocked), anyLk = list.some(Img.isLocked);
+  const g0 = list[0].dataset.grp, grp = !!g0 && list.every(i => i.dataset.grp === g0), anyGrp = list.some(i => i.dataset.grp);
+  openMenu({ x: e.clientX, y: e.clientY }, [
+    { head: grp ? `Kelompok · ${n} gambar` : `${n} gambar dipilih` },
+    grp ? { label: 'Pisahkan kelompok', icon: 'link_off', kbd: 'Mod+Alt+Shift+G', run: () => Img.ungroup(list), enabled: () => ed }
+      : { label: 'Kelompokkan gambar', icon: 'group_work', kbd: 'Mod+Alt+G', desc: 'Jadi satu: diklik & dipindah bersamaan', run: () => Img.group(list), enabled: () => ed },
+    anyGrp && !grp ? { label: 'Pisahkan semua kelompok', icon: 'link_off', run: () => Img.ungroup(list), enabled: () => ed } : null,
+    lk ? { label: `Buka kunci ${n} gambar`, icon: 'lock_open', run: () => Img.setLock(false, list), enabled: () => ed }
+      : { label: anyLk ? `Kunci semua (${n} gambar)` : `Kunci ${n} gambar`, icon: 'lock', desc: 'Tidak dapat dipindah atau diubah ukurannya', run: () => Img.setLock(true, list), enabled: () => ed },
+    anyLk && !lk ? { label: 'Buka kunci semua', icon: 'lock_open', run: () => Img.setLock(false, list), enabled: () => ed } : null,
+    { label: 'Ratakan & sebarkan', icon: 'align_horizontal_left', sub: () => alignItems(list), enabled: () => ed && !anyLk },
+    { sep: true },
+    { label: 'Potong', icon: 'content_cut', kbd: 'Mod+X', run: () => Img.copyImage(list[0], { cut: true }), enabled: () => ed && !anyLk },
+    { label: 'Salin', icon: 'content_copy', kbd: 'Mod+C', run: () => Img.copyImage(list[0]) },
+    { label: 'Duplikat', icon: 'library_add', run: () => Img.pasteHTML(sanitize(Img.clipFor(list[0]), { keepClasses: true })), enabled: () => ed },
+    { sep: true },
+    grp ? { label: 'Edit satu gambar di kelompok ini', icon: 'ads_click', desc: 'Atau ketuk 2x gambarnya', run: () => Img.showMenu(Img.hitFloat(e) && list.includes(Img.hitFloat(e)) ? Img.hitFloat(e) : list[0]) } : null,
+    { label: 'Batal pilih', icon: 'deselect', kbd: 'Esc', run: () => Img.deselect() },
+    { label: `Hapus ${n} gambar`, icon: 'delete', run: () => Img.removeSelected(), enabled: () => ed && !lk }]);
+}
 function imageMenu(e, img) {
-  if (Img.selected() !== img) Img.select(img);
-  const ed = E.canEdit(), m = Img.modeOf(img), T = k => () => imageTool(k, img);
-  const mode = (k, label, ic) => ({ label, icon: ic, checked: () => Img.modeOf(img) === k, run: () => Img.setMode(k, img), enabled: () => ed });
+  if (!Img.selectedAll().includes(img)) Img.select(img);
+  const all = Img.selectedAll();
+  if (all.length > 1 && all.includes(img)) return multiImageMenu(e, all);
+  const ed = E.canEdit(), m = Img.modeOf(img), T = k => () => imageTool(k, img), lk = Img.isLocked(img), free = () => ed && !Img.isLocked(img);
+  const mode = (k, label, ic) => ({ label, icon: ic, checked: () => Img.modeOf(img) === k, run: () => Img.setMode(k, img), enabled: free });
   const items = [
-    { label: 'Potong', icon: 'content_cut', kbd: 'Mod+X', run: () => Img.copyImage(img, { cut: true }), enabled: () => ed },
+    lk ? { label: 'Buka kunci gambar', icon: 'lock_open', desc: 'Gambar dapat dipindah lagi', run: () => Img.setLock(false, [img]), enabled: () => ed }
+      : { label: 'Kunci gambar', icon: 'lock', desc: 'Tidak dapat digerakkan / dipindahkan', run: () => Img.setLock(true, [img]), enabled: () => ed },
+    img.dataset.grp ? { label: 'Pilih seluruh kelompok', icon: 'group_work', run: () => Img.select(img) } : null,
+    img.dataset.grp ? { label: 'Keluarkan dari kelompok', icon: 'link_off', run: () => Img.ungroup([img]), enabled: () => ed } : null,
+    { sep: true },
+    { label: 'Potong', icon: 'content_cut', kbd: 'Mod+X', run: () => Img.copyImage(img, { cut: true }), enabled: free },
     { label: 'Salin', icon: 'content_copy', kbd: 'Mod+C', run: () => Img.copyImage(img) },
     { label: 'Tempel', icon: 'content_paste', kbd: 'Mod+V', run: () => E.pasteFromMenu(), enabled: () => ed },
     { label: 'Duplikat', icon: 'library_add', run: () => Img.pasteHTML(sanitize(Img.clipHTML(img), { keepClasses: true })), enabled: () => ed },
@@ -668,18 +708,18 @@ function imageMenu(e, img) {
       mode('wrap-l', 'Bungkus teks — gambar di kiri', 'wrap_text'), mode('wrap-r', 'Bungkus teks — gambar di kanan', 'format_image_right'), mode('break', 'Pisahkan teks (atas & bawah)', 'align_horizontal_center'),
       { sep: true }, { label: 'Maju satu lapis', icon: 'arrow_upward', run: () => Img.arrange('up', img) }, { label: 'Mundur satu lapis', icon: 'arrow_downward', run: () => Img.arrange('down', img) }] },
     { sep: true },
-    { label: 'Pilih gambar', icon: 'select', run: () => { Img.deselect(); Img.select(img); } },
-    { label: 'Pangkas (crop) & pilih area…', icon: 'crop', run: T('crop') },
-    { label: 'Putar & balik', icon: 'rotate_right', sub: () => [
+    { label: 'Pilih gambar', icon: 'select', desc: 'Shift+klik gambar lain = pilih beberapa', run: () => { Img.deselect(); Img.select(img, { one: true }); } },
+    { label: 'Pangkas (crop) & pilih area…', icon: 'crop', run: T('crop'), enabled: free },
+    { label: 'Putar & balik', icon: 'rotate_right', enabled: free, sub: () => [
       { label: 'Putar 90° ke kanan', icon: 'rotate_right', run: () => Img.rotateBy(90, img) }, { label: 'Putar 90° ke kiri', icon: 'rotate_left', run: () => Img.rotateBy(-90, img) },
       { label: 'Putar 180°', icon: 'sync', run: () => Img.rotateBy(180, img) }, { label: 'Balik horizontal', icon: 'flip', run: () => Img.flip('h', img) }, { label: 'Balik vertikal', icon: 'flip', run: () => Img.flip('v', img) },
       { sep: true }, { label: 'Atur sudut…', icon: 'tune', run: T('format') }, { label: 'Atur ulang rotasi', icon: 'restart_alt', run: () => Img.resetRotation(img) }] },
-    { label: 'Ukuran & zoom', icon: 'aspect_ratio', sub: () => [
+    { label: 'Ukuran & zoom', icon: 'aspect_ratio', enabled: free, sub: () => [
       { label: 'Penuhi kertas', icon: 'fullscreen', run: () => Img.placeOnPage('fill', img) }, { label: 'Muat di kertas (rasio tetap)', icon: 'fit_screen', run: () => Img.placeOnPage('fit', img) },
       { label: 'Penuhi area margin', icon: 'crop_free', run: () => Img.placeOnPage('margins', img) }, { label: 'Lebar teks', icon: 'fit_width', run: () => Img.fitWidth() },
       { label: 'Ukuran asli', icon: 'photo_size_select_actual', run: () => Img.scaleBy((img.naturalWidth || img.offsetWidth) / img.offsetWidth, img) },
       { sep: true }, { label: 'Perbesar (zoom in) 125%', icon: 'zoom_in', run: () => Img.scaleBy(1.25, img) }, { label: 'Perkecil (zoom out) 80%', icon: 'zoom_out', run: () => Img.scaleBy(.8, img) }] },
-    { label: 'Ukuran, posisi & rotasi…', icon: 'photo_size_select_large', run: T('format') },
+    { label: 'Ukuran, posisi & rotasi…', icon: 'photo_size_select_large', run: T('format'), enabled: free },
     { sep: true },
     { label: 'Hapus latar belakang…', icon: 'ink_eraser', desc: 'Tanda tangan, stempel, logo', run: T('bg') },
     { label: 'Tingkatkan gambar…', icon: 'auto_fix_high', desc: 'Kontras, scan, fotokopi', run: T('enhance') },
@@ -687,7 +727,7 @@ function imageMenu(e, img) {
     { sep: true },
     { label: 'Teks alternatif…', icon: 'short_text', run: () => Img.altText() },
     { label: 'Ganti gambar…', icon: 'swap_horiz', run: async () => { const { pickFile } = await import('./ui.js'); const [f] = await pickFile('image/*'); Img.replaceSelected(f); } },
-    { label: 'Hapus gambar', icon: 'delete', run: () => Img.removeSelected() });
+    { label: 'Hapus gambar', icon: 'delete', run: () => Img.removeSelected(), enabled: free });
   openMenu({ x: e.clientX, y: e.clientY }, items);
 }
 function onContext(e) {

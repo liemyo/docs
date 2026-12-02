@@ -186,7 +186,7 @@ function fixParent(img) {
 }
 
 export function setMode(mode, img = selected()) {
-  if (!img || !E.canEdit()) return;
+  if (!img || !E.canEdit() || guard(img)) return;
   const was = modeOf(img);
   if (was === mode) return;
   E.hist.before();
@@ -235,9 +235,9 @@ export function arrange(kind, img = selected()) {
   E.changed();
   requestAnimationFrame(rebuild);
 }
-function setLayer(img, layer) {
+function setLayer(img, layer, box) {
   if (!isFloat(img)) {
-    const b = boxOf(img), pg = pageAtY(b.top + b.h / 2), pb = pageBox(pg);
+    const b = box || boxOf(img), pg = pageAtY(b.top + b.h / 2), pb = pageBox(pg);
     img.classList.remove('wrap-l', 'wrap-r', 'break');
     if (!img.className) img.removeAttribute('class');
     Object.assign(img.dataset, { pg, x: r1(Math.max(0, Math.min(pb.w - b.w, b.left - (pb.x || 0)))), y: r1(Math.max(0, Math.min(pb.h - b.h, b.top - pb.top))) });
@@ -249,7 +249,7 @@ function setLayer(img, layer) {
 
 /* ---------- Page placement helpers ---------- */
 export function placeOnPage(kind, img = selected()) {
-  if (!img || !E.canEdit()) return;
+  if (!img || !E.canEdit() || guard(img)) return;
   E.hist.before();
   if (!isFloat(img)) { setLayer(img, 'behind'); img.dataset.z = topZ('behind') + 1; }
   const g = E.geo, pg = +img.dataset.pg || 0, b = pageBox(pg);
@@ -271,7 +271,7 @@ export function placeOnPage(kind, img = selected()) {
 
 /* ---------- Rotation / flip ---------- */
 export function rotateBy(deg, img = selected()) {
-  if (!img || !E.canEdit()) return;
+  if (!img || !E.canEdit() || guard(img)) return;
   E.hist.before();
   setRot(img, (+img.dataset.rot || 0) + deg);
   E.changed(); requestAnimationFrame(rebuild);
@@ -283,7 +283,7 @@ function setRot(img, deg) {
   imgStyle(img);
 }
 export function flip(axis, img = selected()) {
-  if (!img || !E.canEdit()) return;
+  if (!img || !E.canEdit() || guard(img)) return;
   E.hist.before();
   const f = img.dataset.flip || '';
   let hz = f.includes('h'), vt = f.includes('v');
@@ -294,12 +294,12 @@ export function flip(axis, img = selected()) {
   E.changed(); requestAnimationFrame(rebuild);
 }
 export function resetRotation(img = selected()) {
-  if (!img || !E.canEdit()) return;
+  if (!img || !E.canEdit() || guard(img)) return;
   E.hist.before(); delete img.dataset.rot; delete img.dataset.flip; imgStyle(img); E.changed(); requestAnimationFrame(rebuild);
 }
 // Scale around the centre (zoom); k relative to the current size.
 export function scaleBy(k, img = selected(), { record = true } = {}) {
-  if (!img || !E.canEdit()) return;
+  if (!img || !E.canEdit() || (record && guard(img))) return;
   if (record) E.hist.before();
   const w0 = img.offsetWidth, h0 = img.offsetHeight;
   let w = w0 * k, hh = h0 * k;
@@ -316,13 +316,28 @@ export function scaleBy(k, img = selected(), { record = true } = {}) {
 
 /* ---------- Selection, move, resize, rotate ---------- */
 let frame = null, bar = null, barOn = false, rotPop = null, lastTap = null;
+let multi = [], mframe = null, mbar = null;   // several pictures selected (Shift+klik) — multi[0] = E.selImg
 export const selected = () => E.selImg?.isConnected ? E.selImg : null;
+// Every selected picture (one, a Shift+click selection or a whole group).
+export const selectedAll = () => { const m = multi.filter(i => i.isConnected); if (m.length > 1) return m; const s = selected(); return s ? [s] : []; };
+export const isLocked = img => img?.dataset?.lock === '1';
+// Members of the picture's group (data-grp), or just the picture.
+export function groupOf(img) {
+  const g = img?.dataset?.grp;
+  if (!g) return img ? [img] : [];
+  const l = [...E.body.querySelectorAll('img[data-grp]')].filter(i => i.dataset.grp === g);
+  return l.includes(img) ? l : [img];
+}
+const lockedMsg = () => toast('Gambar terkunci — klik kanan › Buka kunci gambar untuk memindahkan / mengubahnya', { ms: 2800 });
+function guard(img) { if (isLocked(img)) { lockedMsg(); return true; } return false; }
 
-export function select(img) {
-  if (E.selImg === img && frame) return position();
-  deselect();
-  E.selImg = img;
-  img.classList.add('sel');
+// Selecting a grouped picture selects its whole group; { one: true } picks just that picture (edit inside a group).
+export function select(img, { one = false } = {}) {
+  if (!img) return;
+  if (!one) { const g = groupOf(img); if (g.length > 1) return selectMany(g, img); }
+  return selectOne(img);
+}
+function focusOn(img) {
   // keyboard focus on the page so Ctrl/⌘+C / X / V reach the editor (dragging prevents the default focus)
   const ae = document.activeElement;
   if (E.body.isContentEditable && ae !== E.body && !E.body.contains(ae)) E.body.focus({ preventScroll: true });
@@ -330,10 +345,47 @@ export function select(img) {
   const r = document.createRange();
   r.selectNode(img);
   const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+}
+function selectOne(img) {
+  if (E.selImg === img && frame && multi.length < 2) return position();
+  deselect();
+  E.selImg = img;
+  img.classList.add('sel');
+  focusOn(img);
   if (E.mode === 'view') return;
   build();
   addEventListener('keydown', onKey, true);
   tapHint();
+}
+export function selectMany(list, primary) {
+  list = [...new Set(list)].filter(i => i?.isConnected && E.body.contains(i));
+  if (!list.length) return deselect();
+  if (list.length === 1) return selectOne(list[0]);
+  if (!list.includes(primary)) primary = list[0];
+  deselect();
+  multi = [primary, ...list.filter(i => i !== primary)];
+  E.selImg = primary;
+  for (const i of multi) i.classList.add('sel');
+  focusOn(primary);
+  if (E.mode === 'view') return;
+  buildMulti();
+  addEventListener('keydown', onKey, true);
+}
+// Shift / ⌘ + click: add the picture (with its group) to the selection, or take it out again.
+export function toggleSel(img) {
+  const cur = selectedAll();
+  if (!cur.length) return select(img);
+  const g = groupOf(img), has = cur.includes(img);
+  const next = has ? cur.filter(i => !g.includes(i)) : [...cur, ...g.filter(i => !cur.includes(i))];
+  if (!next.length) return deselect();
+  if (next.length === 1) return selectOne(next[0]);
+  selectMany(next, has ? next[0] : cur[0]);
+  if (!has) multiHint();
+}
+function multiHint() {
+  let n = 0;
+  try { n = +localStorage.getItem('adocs.multiHint') || 0; if (n < 2) localStorage.setItem('adocs.multiHint', n + 1); } catch { }
+  if (n < 2) toast('Seret salah satu gambar untuk memindahkan semuanya · ⌘/Ctrl+Alt+G = kelompokkan', { ms: 3200 });
 }
 // One tap selects the picture (frame: move, resize, rotate); a double tap opens its edit menu.
 function tapHint() {
@@ -343,7 +395,7 @@ function tapHint() {
 }
 export function showMenu(img = selected()) {
   if (!img || E.mode === 'view' || !E.body.contains(img)) return;
-  if (selected() !== img) select(img);
+  if (selected() !== img || multi.length > 1) select(img, { one: true });
   barOn = true;
   if (!frame) build(); else if (!bar) buildBar();
   position();
@@ -351,11 +403,13 @@ export function showMenu(img = selected()) {
 // pointerdown (capture) on the pages: two taps on the same picture within 450 ms = open the menu.
 export function noteTap(e) {
   if (e.button > 0 || E.hfEditing || E.mode === 'view') return;
+  if (e.shiftKey || e.metaKey) { lastTap = null; return; }   // Shift / ⌘ + click = multi-select
   const t = e.target;
   if (t.closest?.('.img-frame i')) return;          // resize / rotate handles
   let img = null;
   if (t.tagName === 'IMG' && E.body.contains(t)) img = t;
   else if (t.closest?.('.img-frame')) img = selected();
+  else if (t.closest?.('.mm-box')) img = t.closest('.mm-box')._img;
   else if (E.body.contains(t) || t === E.body) img = hitFloat(e);
   if (!img) { lastTap = null; return; }
   const now = performance.now(), l = lastTap;
@@ -366,9 +420,10 @@ export function noteTap(e) {
 }
 function build() {
   const img = selected(); if (!img) return;
-  const fl = isFloat(img);
-  frame = h('div', { class: 'img-frame' + (fl ? ' fl' : '') }, fl ? h('div', { class: 'mv' }) : null, h('b', { class: 'stem' }),
-    ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w', 'rot'].map(k => h('i', { dataset: { h: k } })), h('div', { class: 'dim' }));
+  const fl = isFloat(img), lk = isLocked(img);
+  frame = h('div', { class: 'img-frame' + (fl ? ' fl' : '') + (lk ? ' locked' : '') }, fl ? h('div', { class: 'mv' }) : null,
+    lk ? h('span', { class: 'lk', title: 'Gambar terkunci' }, icon('lock', 'sm')) : [h('b', { class: 'stem' }), ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w', 'rot'].map(k => h('i', { dataset: { h: k } }))],
+    h('div', { class: 'dim' }));
   frame.addEventListener('mousedown', onFrameDown);
   frame.addEventListener('touchstart', onFrameDown, { passive: false });
   frame.addEventListener('contextmenu', e => { e.preventDefault(); E.imgContext?.(e, img); });
@@ -377,14 +432,16 @@ function build() {
 }
 function buildBar() {
   const img = selected(); if (!img) return;
-  const m = modeOf(img), fl = isFloat(img), f = img.dataset.flip || '';
-  bar = h('div', { class: 'float-bar glass-strong' },
+  const m = modeOf(img), fl = isFloat(img), f = img.dataset.flip || '', lk = isLocked(img);
+  const G = fn => e => { if (!guard(img)) fn(e); };
+  bar = h('div', { class: 'float-bar glass-strong' + (lk ? ' locked' : '') },
     ...MODES.map(([k, tip, ic]) => btn(ic, tip, () => setMode(k), m === k)),
     h('div', { class: 'tb-sep' }),
-    btn('crop', 'Pangkas (crop)', () => E.imgTool?.('crop', img)),
+    btn(lk ? 'lock' : 'lock_open', lk ? 'Buka kunci gambar' : 'Kunci gambar (tidak dapat dipindah / diubah ukurannya)', () => setLock(!lk, [img]), lk),
+    btn('crop', 'Pangkas (crop)', G(() => E.imgTool?.('crop', img))),
     btn('rotate_90_degrees_cw', 'Rotasi presisi (per 1°) & cermin', e => toggleRotPop(e.currentTarget), !!rotPop),
     btn('flip', 'Cermin horizontal (mirror)', () => flip('h'), f.includes('h')),
-    btn('photo_size_select_large', 'Ukuran, posisi & rotasi', () => E.imgTool?.('format', img)),
+    btn('photo_size_select_large', 'Ukuran, posisi & rotasi', G(() => E.imgTool?.('format', img))),
     btn('auto_fix_high', 'Tingkatkan gambar / scan / fotokopi', () => E.imgTool?.('enhance', img)),
     btn('ink_eraser', 'Hapus latar belakang', () => E.imgTool?.('bg', img)),
     E.drawEdit && img.dataset.drawing ? btn('draw', 'Edit gambar', () => E.drawEdit(img)) : null,
@@ -398,6 +455,12 @@ function buildBar() {
   position();
 }
 function rebuild() {
+  if (multi.length > 1) {
+    const l = selectedAll();
+    mframe?.remove(); mbar?.remove(); mframe = mbar = null;
+    if (l.length > 1 && E.mode !== 'view') buildMulti(); else if (l.length === 1) selectOne(l[0]);
+    return;
+  }
   const img = selected();
   const pop = !!rotPop;
   frame?.remove(); bar?.remove(); frame = bar = null;
@@ -408,7 +471,7 @@ function rebuild() {
 /* ---------- Precise rotation & mirror panel (from the picture's menu) ---------- */
 function toggleRotPop() {
   if (rotPop) return closeRotPop();
-  const img = selected(); if (!img || !E.canEdit()) return;
+  const img = selected(); if (!img || !E.canEdit() || guard(img)) return;
   let recorded = false, saveT = 0;
   const cur = () => +img.dataset.rot || 0;
   const apply = v => {
@@ -466,15 +529,16 @@ function closeRotPop() {
 const btn = (ic, tip, fn, on) => h('button', { class: 'ib sm' + (on ? ' on' : ''), 'data-tip': tip, 'aria-label': tip, 'aria-pressed': on ? 'true' : null, onclick: fn }, icon(ic));
 
 export function deselect() {
-  E.selImg?.classList.remove('sel');
-  if (E.selImg && !E.selImg.className) E.selImg.removeAttribute('class');
+  for (const i of [E.selImg, ...multi]) { if (!i) continue; i.classList.remove('sel'); if (!i.className) i.removeAttribute('class'); }
   E.selImg = null;
+  multi = []; mframe?.remove(); mbar?.remove(); mframe = mbar = null;
   closeRotPop();
   barOn = false;
   frame?.remove(); bar?.remove(); frame = bar = null;
   removeEventListener('keydown', onKey, true);
 }
 export function position() {
+  if (multi.length > 1) { if (selectedAll().length > 1) positionMulti(); else rebuild(); return; }
   const img = selected();
   if (!img || !frame) { if (!img) deselect(); return; }
   const b = boxOf(img), rot = +img.dataset.rot || 0;
@@ -509,6 +573,12 @@ const pt = ev => ev.touches ? ev.touches[0] : ev;
 function onFrameDown(e) {
   const k = e.target.dataset?.h;
   if (e.button === 2) return;
+  if ((e.shiftKey || e.metaKey) && !k && selected()) {   // Shift / ⌘ + click on the selected picture = take it out
+    e.preventDefault(); e.stopPropagation();
+    const under = floatsAt(e.clientX, e.clientY).filter(i => i !== selected());
+    toggleSel(under.length ? under[under.length - 1] : selected());
+    return;
+  }
   if (k === 'rot') return startRotate(e);
   if (k) return startResize(e);
   if (e.target.classList.contains('mv')) startMove(e, selected());
@@ -516,9 +586,12 @@ function onFrameDown(e) {
 // Called by the editor on mousedown over a floating image (which may lie under the text).
 export function startMove(e, img) {
   if (!img || !isFloat(img)) return;
+  const all = selectedAll();
+  if (all.length > 1 && all.includes(img)) return startMoveMany(e, all, img);
   e.preventDefault(); e.stopPropagation();
-  if (selected() !== img) select(img);
+  if (selected() !== img) { select(img); const a2 = selectedAll(); if (a2.length > 1) return startMoveMany(e, a2, img, true); }
   if (!E.canEdit()) return;
+  const locked = isLocked(img);
   const p0 = pt(e), z = E.zoom, g = E.geo, sc = E.canvas;
   const w = img.offsetWidth, hh = img.offsetHeight;
   const pg0 = +img.dataset.pg || 0, X0 = (pageBox(pg0).x || 0) + (+img.dataset.x || 0), Y0 = pageBox(pg0).top + (+img.dataset.y || 0);
@@ -563,6 +636,7 @@ export function startMove(e, img) {
     const p = pt(ev);
     if (!moved && Math.hypot(p.clientX - p0.clientX, p.clientY - p0.clientY) < 3) return;
     if (ev.cancelable) ev.preventDefault();
+    if (!moved && locked) { lockedMsg(); up(); return; }
     if (!moved) { moved = true; E.hist.before(); frame && (frame._busy = true); document.body.classList.add('img-dragging'); }
     last = { clientX: p.clientX, clientY: p.clientY }; alt = ev.altKey;
     place();
@@ -582,7 +656,7 @@ function startResize(e) {
   const k = e.target.dataset?.h;
   if (!k) return;
   e.preventDefault(); e.stopPropagation();
-  const img = selected(); if (!img) return;
+  const img = selected(); if (!img || guard(img)) return;
   const fl = isFloat(img), z = E.zoom;
   const p0 = pt(e), w0 = img.offsetWidth, h0 = img.offsetHeight;
   const th = (+img.dataset.rot || 0) * Math.PI / 180, cos = Math.cos(th), sin = Math.sin(th);
@@ -629,7 +703,7 @@ function startResize(e) {
 }
 function startRotate(e) {
   e.preventDefault(); e.stopPropagation();
-  const img = selected(); if (!img) return;
+  const img = selected(); if (!img || guard(img)) return;
   const r = frame.getBoundingClientRect(), c = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   E.hist.before();
   frame._busy = true;
@@ -657,6 +731,7 @@ export function onWheel(e) {
   const img = selected();
   if (!img || !(e.ctrlKey || e.metaKey) || !E.canEdit()) return false;
   e.preventDefault(); e.stopPropagation();
+  if (isLocked(img) || multi.length > 1) { if (!wheelT) lockedMsg(); clearTimeout(wheelT); wheelT = setTimeout(() => { wheelT = 0; }, 600); return true; }
   if (!wheelT) E.hist.before();
   clearTimeout(wheelT); wheelT = setTimeout(() => { wheelT = 0; E.changed(); }, 350);
   scaleBy(Math.exp(-e.deltaY * .01), img, { record: false });
@@ -665,9 +740,16 @@ export function onWheel(e) {
 function onKey(e) {
   const img = selected();
   if (!img || e.target.closest?.('input, textarea, select, .dlg, .menu') || E.mode === 'view') return;
-  const fl = isFloat(img);
+  const fl = isFloat(img), all = selectedAll();
+  if ((e.metaKey || e.ctrlKey) && e.altKey && e.code === 'KeyG' && E.canEdit()) {   // ⌘/Ctrl+Alt+G kelompokkan · +Shift pisahkan
+    e.preventDefault(); e.stopPropagation();
+    if (e.shiftKey) ungroup(all); else if (all.length > 1) group(all); else toast('Shift+klik gambar lain dulu untuk memilih beberapa gambar');
+    return;
+  }
+  if (all.length > 1) return onKeyMany(e, all);
   if ((e.code === 'BracketLeft' || e.code === 'BracketRight') && !e.metaKey && !e.ctrlKey && !e.altKey && E.canEdit()) {
     e.preventDefault(); e.stopPropagation();
+    if (guard(img)) return;
     if (!onKey.t) E.hist.before();
     clearTimeout(onKey.t); onKey.t = setTimeout(() => { onKey.t = 0; E.changed(); }, 500);
     setRot(img, (+img.dataset.rot || 0) + (e.code === 'BracketLeft' ? -1 : 1) * (e.shiftKey ? 15 : 1));
@@ -680,6 +762,7 @@ function onKey(e) {
   const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   if (fl && arrows[e.key] && !e.metaKey && !e.ctrlKey) {
     e.preventDefault(); e.stopPropagation();
+    if (guard(img)) return;
     const [dx, dy] = arrows[e.key], st = e.shiftKey ? 10 : e.altKey ? .5 : 1;
     if (!onKey.t) E.hist.before();
     clearTimeout(onKey.t); onKey.t = setTimeout(() => { onKey.t = 0; E.changed(); }, 500);
@@ -742,6 +825,261 @@ export function floatsAt(x, y) {
   return floats().filter(i => { const r = i.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
 }
 
+/* ---------- Pilih banyak gambar (Shift+klik), kelompok & kunci ---------- */
+// Frame of a multi-selection: a dashed box around all pictures + one box per picture (drag one = move all).
+function buildMulti() {
+  const list = selectedAll();
+  if (list.length < 2) return;
+  mframe = h('div', { class: 'img-multi' }, h('div', { class: 'mm-all' }),
+    ...list.map(img => { const b = h('div', { class: 'mm-box' + (isFloat(img) ? ' fl' : '') + (isLocked(img) ? ' locked' : '') }, isLocked(img) ? h('span', { class: 'lk' }, icon('lock', 'sm')) : null); b._img = img; return b; }),
+    h('div', { class: 'dim' }));
+  mframe.addEventListener('mousedown', onMultiDown);
+  mframe.addEventListener('touchstart', onMultiDown, { passive: false });
+  mframe.addEventListener('contextmenu', e => { const b = e.target.closest('.mm-box'); if (!b) return; e.preventDefault(); E.imgContext?.(e, b._img); });
+  E.pages.append(mframe);
+  buildMultiBar();
+  positionMulti();
+}
+function onMultiDown(e) {
+  const b = e.target.closest?.('.mm-box');
+  if (!b || e.button > 0) return;
+  if (e.shiftKey || e.metaKey) { e.preventDefault(); e.stopPropagation(); toggleSel(b._img); return; }
+  startMoveMany(e, selectedAll(), b._img);
+}
+const sameGroup = list => list.length > 1 && !!list[0].dataset.grp && list.every(i => i.dataset.grp === list[0].dataset.grp) && groupOf(list[0]).length === list.length;
+function buildMultiBar() {
+  const list = selectedAll();
+  const grp = sameGroup(list), anyGrp = list.some(i => i.dataset.grp), lk = list.every(isLocked);
+  mbar = h('div', { class: 'float-bar glass-strong mbar' },
+    h('span', { class: 'mb-n' }, icon(grp ? 'group_work' : 'select_all', 'sm'), grp ? `Kelompok · ${list.length} gambar` : `${list.length} gambar dipilih`),
+    h('div', { class: 'tb-sep' }),
+    grp ? btn('link_off', 'Pisahkan kelompok (⌘/Ctrl+Alt+Shift+G)', () => ungroup(list))
+      : btn('group_work', 'Kelompokkan (⌘/Ctrl+Alt+G)', () => group(list)),
+    anyGrp && !grp ? btn('link_off', 'Pisahkan kelompok', () => ungroup(list)) : null,
+    btn(lk ? 'lock' : 'lock_open', lk ? 'Buka kunci gambar' : 'Kunci gambar (tidak dapat dipindah)', () => setLock(!lk, list), lk),
+    btn('align_horizontal_left', 'Ratakan & sebarkan', e => { const r = e.currentTarget.getBoundingClientRect(); E.imgAlignMenu?.({ clientX: r.left, clientY: r.bottom + 4 }, list); }),
+    h('div', { class: 'tb-sep' }),
+    btn('more_vert', 'Opsi lainnya', e => { const r = e.currentTarget.getBoundingClientRect(); E.imgContext?.({ clientX: r.left, clientY: r.bottom + 4 }, list[0]); }),
+    btn('delete', 'Hapus gambar', removeSelected));
+  mbar.addEventListener('mousedown', e => e.preventDefault());
+  document.body.append(mbar);
+}
+function positionMulti() {
+  if (!mframe) return;
+  const pr = E.pages.getBoundingClientRect(), z = E.zoom || 1;
+  let L = Infinity, T = Infinity, R = -Infinity, B = -Infinity;
+  for (const box of mframe.querySelectorAll('.mm-box')) {
+    const img = box._img;
+    if (!img?.isConnected) { box.remove(); continue; }
+    const b = boxOf(img), rot = +img.dataset.rot || 0;
+    Object.assign(box.style, { left: b.left + 'px', top: b.top + 'px', width: b.w + 'px', height: b.h + 'px', rotate: rot ? rot + 'deg' : '' });
+    const r = img.getBoundingClientRect();
+    L = Math.min(L, (r.left - pr.left) / z); T = Math.min(T, (r.top - pr.top) / z);
+    R = Math.max(R, (r.right - pr.left) / z); B = Math.max(B, (r.bottom - pr.top) / z);
+  }
+  if (!isFinite(L)) return;
+  const all = mframe.querySelector('.mm-all'), P = 5 / z;
+  Object.assign(all.style, { left: L - P + 'px', top: T - P + 'px', width: R - L + 2 * P + 'px', height: B - T + 2 * P + 'px' });
+  const dim = mframe.querySelector('.dim');
+  Object.assign(dim.style, { left: (L + R) / 2 + 'px', top: B + P + 8 / z + 'px' });
+  if (!mframe._busy) dim.style.display = 'none';
+  if (mbar) {
+    const r = all.getBoundingClientRect(), bb = mbar.getBoundingClientRect();
+    let y = r.top - bb.height - 12;
+    if (y < 140) y = r.bottom + 12;
+    if (y > innerHeight - bb.height - 8) y = Math.max(140, Math.min(innerHeight - bb.height - 8, r.top + 10));
+    mbar.style.left = Math.max(8, Math.min(innerWidth - bb.width - 8, r.left + r.width / 2 - bb.width / 2)) + 'px';
+    mbar.style.top = Math.max(8, y) + 'px';
+  }
+}
+// Page edge / margin / centre snapping for a box of w × hh at (x, y) on page box b.
+function snapXY(x, y, w, hh, b) {
+  const g = E.geo, T = 6 / E.zoom;
+  const sx = [[0, 0], [g.ML, 0], [b.w - g.MR, w], [b.w, w], [b.w / 2, w / 2]], sy = [[0, 0], [g.MT, 0], [b.h - g.MB, hh], [b.h, hh], [b.h / 2, hh / 2]];
+  for (const [v, o] of sx) if (Math.abs(x + o - v) < T) { x = v - o; break; }
+  for (const [v, o] of sy) if (Math.abs(y + o - v) < T) { y = v - o; break; }
+  return [x, y];
+}
+// Pointer near the edge of the view scrolls the pages while dragging.
+function autoScroll(getLast, place) {
+  const sc = E.canvas;
+  let raf = 0;
+  const tick = () => {
+    raf = 0;
+    const last = getLast();
+    if (!last || !sc) return;
+    const r = sc.getBoundingClientRect(), M = 56, top = r.top + Math.max(M, (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr-h')) || 0) + 30);
+    const sp = d => Math.sign(d) * Math.min(28, Math.ceil(Math.abs(d) / 2.5));
+    let vy = 0, vx = 0;
+    if (last.clientY < top) vy = sp(last.clientY - top); else if (last.clientY > r.bottom - M) vy = sp(last.clientY - (r.bottom - M));
+    if (last.clientX < r.left + M) vx = sp(last.clientX - (r.left + M)); else if (last.clientX > r.right - M) vx = sp(last.clientX - (r.right - M));
+    const y0 = sc.scrollTop, x0 = sc.scrollLeft;
+    if (vy) sc.scrollTop += vy;
+    if (vx) sc.scrollLeft += vx;
+    if (sc.scrollTop !== y0 || sc.scrollLeft !== x0) { place(); raf = requestAnimationFrame(tick); }
+    else if (vy || vx) raf = requestAnimationFrame(tick);
+  };
+  return { kick() { if (!raf) raf = requestAnimationFrame(tick); }, stop() { cancelAnimationFrame(raf); raf = 0; } };
+}
+// Absolute (page-stack) box of a floating picture.
+function absOf(img) { const pg = +img.dataset.pg || 0, b = pageBox(pg); return { img, X: (b.x || 0) + (+img.dataset.x || 0), Y: b.top + (+img.dataset.y || 0), w: img.offsetWidth, h: img.offsetHeight }; }
+function setAbs(img, X, Y) {
+  const p = pageAtY(Y + img.offsetHeight / 2), pb = pageBox(p);
+  Object.assign(img.dataset, { pg: p, x: r1(X - (pb.x || 0)), y: r1(Y - pb.top) });
+  imgStyle(img);
+}
+// Drag every selected floating picture together (keeps their spacing; snaps the whole box to the page).
+function startMoveMany(e, list, hit, fresh = false) {
+  e.preventDefault(); e.stopPropagation();
+  if (!E.canEdit()) return;
+  const items = list.filter(isFloat).map(absOf);
+  if (!items.length) return;
+  const locked = list.some(isLocked);
+  const p0 = pt(e), z = E.zoom, sc = E.canvas, s0 = { x: sc?.scrollLeft || 0, y: sc?.scrollTop || 0 };
+  const BX = Math.min(...items.map(i => i.X)), BY = Math.min(...items.map(i => i.Y));
+  const bw = Math.max(...items.map(i => i.X + i.w)) - BX, bh = Math.max(...items.map(i => i.Y + i.h)) - BY;
+  const ps = E.geo.pages || [pageBox(0)], H = ps[ps.length - 1].top + ps[ps.length - 1].h;
+  let moved = false, last = null, alt = false;
+  const place = () => {
+    const dx = (last.clientX - p0.clientX + (sc ? sc.scrollLeft - s0.x : 0)) / z, dy = (last.clientY - p0.clientY + (sc ? sc.scrollTop - s0.y : 0)) / z;
+    let nx = BX + dx, ny = BY + dy;
+    const pg = pageAtY(ny + bh / 2), b = pageBox(pg);
+    let rx = nx - (b.x || 0), ry = ny - b.top;
+    if (!alt) [rx, ry] = snapXY(rx, ry, bw, bh, b);
+    if (bw <= b.w) rx = Math.max(0, Math.min(b.w - bw, rx));
+    if (bh <= b.h) ry = Math.max(0, Math.min(b.h - bh, ry));
+    nx = rx + (b.x || 0); ny = Math.max(0, Math.min(H - bh, ry + b.top));
+    for (const it of items) setAbs(it.img, it.X + nx - BX, it.Y + ny - BY);
+    positionMulti();
+    const dim = mframe?.querySelector('.dim');
+    if (dim) { dim.style.display = ''; dim.textContent = `${items.length} gambar · X ${(rx * 2.54 / 96).toFixed(2)} cm · Y ${(ry * 2.54 / 96).toFixed(2)} cm · hal. ${pg + 1}`; }
+  };
+  const as = autoScroll(() => last, () => last && place());
+  const mv = ev => {
+    const p = pt(ev);
+    if (!moved && Math.hypot(p.clientX - p0.clientX, p.clientY - p0.clientY) < 3) return;
+    if (ev.cancelable) ev.preventDefault();
+    if (!moved && locked) { lockedMsg(); up(true); return; }
+    if (!moved) { moved = true; E.hist.before(); if (mframe) mframe._busy = true; document.body.classList.add('img-dragging'); }
+    last = { clientX: p.clientX, clientY: p.clientY }; alt = ev.altKey;
+    place();
+    as.kick();
+  };
+  const up = quiet => {
+    removeEventListener('mousemove', mv); removeEventListener('mouseup', up); removeEventListener('touchmove', mv); removeEventListener('touchend', up);
+    as.stop(); last = null;
+    document.body.classList.remove('img-dragging');
+    if (mframe) { mframe._busy = false; mframe.querySelector('.dim').style.display = 'none'; }
+    if (moved) { items.forEach(it => anchorToPage(it.img)); E.changed(); positionMulti(); }
+    else if (quiet !== true && !fresh && hit && !sameGroup(list) && selectedAll().length > 1) selectOne(hit);   // a click (no drag) on one of several = just that one
+  };
+  addEventListener('mousemove', mv); addEventListener('mouseup', up);
+  addEventListener('touchmove', mv, { passive: false }); addEventListener('touchend', up);
+}
+function onKeyMany(e, all) {
+  if (!E.canEdit()) return;
+  const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (arrows[e.key] && !e.metaKey && !e.ctrlKey) {
+    e.preventDefault(); e.stopPropagation();
+    if (all.some(isLocked)) { lockedMsg(); return; }
+    const [dx, dy] = arrows[e.key], st = e.shiftKey ? 10 : e.altKey ? .5 : 1;
+    if (!onKey.t) E.hist.before();
+    clearTimeout(onKey.t); onKey.t = setTimeout(() => { onKey.t = 0; E.changed(); }, 500);
+    for (const img of all.filter(isFloat)) { img.dataset.x = r1((+img.dataset.x || 0) + dx * st); img.dataset.y = r1((+img.dataset.y || 0) + dy * st); imgStyle(img); }
+    positionMulti();
+    return;
+  }
+  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); removeSelected(); return; }
+  if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    const r = document.createRange(); r.setStartAfter(all[0]); r.collapse(true);
+    deselect();
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  }
+}
+const newGid = () => 'g' + Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 6);
+// Group: the pictures become one object — a click selects all of them and they move together.
+// Pictures that flow with the text become floating (behind the text) at the spot where they are now.
+export function group(list = selectedAll()) {
+  list = list.filter(i => i?.isConnected);
+  if (list.length < 2 || !E.canEdit()) return;
+  E.hist.before();
+  const boxes = new Map(list.filter(i => !isFloat(i)).map(i => [i, boxOf(i)]));
+  for (const [i, b] of boxes) { setLayer(i, 'behind', b); i.dataset.z = topZ('behind') + 1; }
+  const id = newGid();
+  for (const i of list) { i.dataset.grp = id; imgStyle(i); }
+  E.changed();
+  selectMany(list, list[0]);
+  toast(`${list.length} gambar dikelompokkan — klik salah satu untuk memilih & memindahkan semuanya`, { ms: 3000 });
+}
+export function ungroup(list = selectedAll()) {
+  const has = list.filter(i => i.dataset.grp);
+  if (!has.length || !E.canEdit()) return;
+  E.hist.before();
+  has.forEach(i => delete i.dataset.grp);
+  E.changed();
+  selectMany(list, list[0]);
+  toast('Kelompok dipisahkan');
+}
+// Lock: the picture stays where it is — no drag, resize, rotate, nudge, cut or delete until it is unlocked.
+export function setLock(on, list = selectedAll()) {
+  list = list.filter(i => i?.isConnected);
+  if (!list.length || !E.canEdit()) return;
+  E.hist.before();
+  for (const i of list) if (on) i.dataset.lock = '1'; else delete i.dataset.lock;
+  E.changed();
+  if (list.length > 1) selectMany(list, list[0]); else { const pop = barOn; selectOne(list[0]); if (pop) showMenu(list[0]); else rebuild(); }
+  const what = list.length > 1 ? list.length + ' gambar' : 'Gambar';
+  toast(on ? `${what} dikunci — tidak dapat dipindah atau diubah ukurannya` : `Kunci ${list.length > 1 ? list.length + ' gambar' : 'gambar'} dibuka`, { ms: 2600 });
+}
+// Align / distribute the selected floating pictures (l c r · t m b · dh dv).
+export function align(kind, list = selectedAll()) {
+  const fl = list.filter(isFloat);
+  if (fl.length < 2 || !E.canEdit()) return;
+  if (fl.some(isLocked)) { lockedMsg(); return; }
+  E.hist.before();
+  const it = fl.map(absOf);
+  const L = Math.min(...it.map(i => i.X)), R = Math.max(...it.map(i => i.X + i.w)), T = Math.min(...it.map(i => i.Y)), B = Math.max(...it.map(i => i.Y + i.h));
+  if (kind === 'dh' || kind === 'dv') {
+    const hz = kind === 'dh', s = [...it].sort((a, b) => hz ? a.X - b.X : a.Y - b.Y);
+    const total = s.reduce((a, i) => a + (hz ? i.w : i.h), 0), gap = ((hz ? R - L : B - T) - total) / (s.length - 1);
+    let p = hz ? L : T;
+    for (const i of s) { if (hz) i.X = p; else i.Y = p; p += (hz ? i.w : i.h) + gap; }
+  } else for (const i of it) {
+    if (kind === 'l') i.X = L; else if (kind === 'c') i.X = (L + R) / 2 - i.w / 2; else if (kind === 'r') i.X = R - i.w;
+    else if (kind === 't') i.Y = T; else if (kind === 'm') i.Y = (T + B) / 2 - i.h / 2; else if (kind === 'b') i.Y = B - i.h;
+  }
+  for (const i of it) { setAbs(i.img, i.X, i.Y); anchorToPage(i.img); }
+  E.changed();
+  requestAnimationFrame(() => { if (selectedAll().length > 1) positionMulti(); else position(); });
+}
+// Paste / duplicate several floating pictures: same layout, on the caret's page, shifted while the spot is taken.
+function pasteMany(imgs, tpl, sel) {
+  E.restoreSel();
+  const g = E.geo, last = g.pages.length - 1;
+  const minPg = Math.min(...imgs.map(i => +i.dataset.pg || 0));
+  const tpg = sel && isFloat(sel) ? Math.min(...selectedAllBefore.map(i => +i.dataset.pg || 0).concat(+sel.dataset.pg || 0)) : (caretSpot()?.pg ?? minPg);
+  const pgOf = i => Math.max(0, Math.min(last, (+i.dataset.pg || 0) - minPg + tpg));
+  const taken = (pg, x, y) => floats().some(f => (+f.dataset.pg || 0) === pg && Math.abs((+f.dataset.x || 0) - x) < 4 && Math.abs((+f.dataset.y || 0) - y) < 4);
+  let off = 0;
+  while (off < 640 && imgs.some(i => taken(pgOf(i), (+i.dataset.x || 0) + off, (+i.dataset.y || 0) + off))) off += 16;
+  const gmap = {}, zc = { behind: topZ('behind'), front: topZ('front') };
+  for (const i of imgs) {
+    const pg = pgOf(i), b = pageBox(pg), w = parseFloat(i.style.width) || 200, hh = parseFloat(i.style.height) || w;
+    let x = (+i.dataset.x || 0) + off, y = (+i.dataset.y || 0) + off;
+    if (w <= b.w) x = Math.max(0, Math.min(b.w - w, x));
+    if (hh <= b.h) y = Math.max(0, Math.min(b.h - hh, y));
+    if (i.dataset.grp) i.dataset.grp = gmap[i.dataset.grp] ||= newGid();
+    delete i.dataset.lock;
+    Object.assign(i.dataset, { pg, x: r1(x), y: r1(y), z: ++zc[i.dataset.wrap], adnew: '1' });
+  }
+  E.insertHTML(tpl.innerHTML);
+  const added = [...E.body.querySelectorAll('img[data-adnew]')];
+  for (const i of added) { delete i.dataset.adnew; fixParent(i); anchorToPage(i); imgStyle(i); }
+  E.changed();
+  requestAnimationFrame(() => selectMany(added, added[0]));
+}
+let selectedAllBefore = [];
+
 /* ---------- Edits made by the image tools (crop, background, enhance) ---------- */
 // Replaces the picture, keeping the first version in data-orig so "Kembalikan gambar asli" can undo every edit.
 // box: {sx, sy, sw, sh} = part of the old picture (in its pixels) the new picture covers → keeps the visible scale.
@@ -780,7 +1118,7 @@ export function restoreOriginal(img = selected()) {
   });
 }
 function setWidth(w) {
-  const img = selected(); if (!img) return;
+  const img = selected(); if (!img || guard(img)) return;
   E.hist.before();
   const k = w / img.offsetWidth;
   img.style.width = Math.round(w) + 'px';
@@ -797,13 +1135,18 @@ export async function altText() {
   E.hist.before(); img.alt = t; E.changed();
 }
 export function removeSelected() {
-  const img = selected(); if (!img) return;
+  const list = selectedAll(); if (!list.length) return;
+  const rm = list.filter(i => !isLocked(i));
+  if (!rm.length) { toast(list.length > 1 ? 'Gambar terkunci — buka kunci dulu untuk menghapus' : 'Gambar terkunci — klik kanan › Buka kunci gambar untuk menghapus', { ms: 2800 }); return; }
   E.hist.before();
-  const par = img.parentNode;
-  img.remove();
-  if (par && par !== E.body && /^(P|H[1-6])$/.test(par.tagName) && !par.childNodes.length) par.innerHTML = '<br>';
+  for (const img of rm) {
+    const par = img.parentNode;
+    img.remove();
+    if (par && par !== E.body && /^(P|H[1-6])$/.test(par.tagName) && !par.childNodes.length) par.innerHTML = '<br>';
+  }
   deselect();
   E.changed();
+  if (rm.length < list.length) toast('Gambar yang terkunci tidak dihapus');
 }
 export async function replaceSelected(file) {
   const img = selected(); if (!img || !file) return;
@@ -821,7 +1164,12 @@ export async function replaceSelected(file) {
 // The copied picture keeps its source (data URL), size, layer, page position and rotation, so a paste in this
 // editor gives the same picture back. data-adocs marks it as ours: Chrome's async clipboard drops <meta> tags.
 const srcOf = img => (img.dataset.asset && E.doc.assets[img.dataset.asset]) || img.currentSrc || img.src;
-export function clipHTML(img) {
+// HTML for the picture — or, when it is part of a multi-selection / group, for every selected picture.
+export function clipFor(img) {
+  const all = selectedAll(), list = all.includes(img) ? all : [img];
+  return list.length > 1 ? '<meta name="generator" content="amatu-docs">' + list.map(i => clipHTML(i, false)).join('') : clipHTML(img);
+}
+export function clipHTML(img, meta = true) {
   const c = img.cloneNode(false);
   c.classList.remove('sel');
   if (!c.className) c.removeAttribute('class');
@@ -829,7 +1177,7 @@ export function clipHTML(img) {
   for (const k of ['left', 'top', 'z-index', 'rotate', 'scale', '--pg', '--sx', '--sxl', '--sxr']) c.style.removeProperty(k);
   if (!c.style.width) c.style.width = r1(img.offsetWidth) + 'px';
   c.dataset.adocs = '1';
-  return '<meta name="generator" content="amatu-docs">' + c.outerHTML;
+  return (meta ? '<meta name="generator" content="amatu-docs">' : '') + c.outerHTML;
 }
 export const isOwnHTML = html => /amatu-docs|data-adocs/.test(html || '');
 async function pngOf(img) {
@@ -850,7 +1198,8 @@ async function writeClipboard(img, html) {
 // ev = the copy/cut event (Ctrl/⌘+C / X); without it (menu) the async clipboard is used.
 export async function copyImage(img = selected(), { cut = false, ev = null } = {}) {
   if (!img?.isConnected) return false;
-  const html = clipHTML(img);
+  const n = selectedAll().includes(img) ? selectedAll().length : 1;
+  const html = clipFor(img);
   E.imgClip = html;   // fallback for "Tempel" from the menu when the clipboard cannot be read
   let ok = false;
   if (ev?.clipboardData) {
@@ -860,14 +1209,14 @@ export async function copyImage(img = selected(), { cut = false, ev = null } = {
     ok = true;
   }
   const done = writeClipboard(img, html);   // adds the PNG copy (runs after the event's data is stored)
-  if (cut && E.canEdit()) removeImage(img);
+  if (cut && E.canEdit()) { if (n > 1) removeSelected(); else removeImage(img); }
   if (!ok) ok = await done;
-  toast(cut ? 'Gambar dipotong' : 'Gambar disalin');
+  toast((n > 1 ? n + ' gambar ' : 'Gambar ') + (cut ? 'dipotong' : 'disalin'));
   return ok;
 }
 export function removeImage(img) {
   if (!img?.isConnected) return;
-  if (selected() !== img) select(img);
+  if (selected() !== img) select(img, { one: true });
   removeSelected();
 }
 // Pastes sanitized HTML. A copied floating picture lands on the caret's page at its old spot (or a little offset
@@ -878,12 +1227,16 @@ export function pasteHTML(clean) {
   const imgs = [...tpl.content.querySelectorAll('img')];
   const one = imgs.length === 1 && !tpl.content.textContent.trim() && !tpl.content.querySelector('table, hr, .eq, .chip') ? imgs[0] : null;
   const sel = selected();
+  selectedAllBefore = selectedAll();
   if (sel) {
     const r = document.createRange(); r.setStartAfter(sel); r.collapse(true);
     deselect();
     const s = getSelection(); s.removeAllRanges(); s.addRange(r);
     E.lastRange = r.cloneRange(); E.lastEd = E.body;
   }
+  const many = imgs.length > 1 && imgs.every(isFloat) && !tpl.content.textContent.trim() && !tpl.content.querySelector('table, hr, .eq, .chip') && !E.doc.page.pageless;
+  if (many) return pasteMany(imgs, tpl, sel);
+  if (one) { delete one.dataset.grp; delete one.dataset.lock; }   // a pasted copy can be moved right away
   if (!one || !isFloat(one) || E.doc.page.pageless) {
     if (one && isFloat(one)) for (const k of ['wrap', 'pg', 'x', 'y', 'z']) delete one.dataset[k];
     E.insertHTML(tpl.innerHTML);
