@@ -15,10 +15,13 @@ export function geometry() {
   const g = {
     PW, PH, MT: cm2px(p.margins.t), MB: cm2px(p.margins.b), ML: cm2px(p.margins.l), MR: cm2px(p.margins.r),
     GAP: E.printing ? 0 : 16, HD: cm2px(p.hfDist ?? 1.27), pageless,
+    base: p.orient === 'landscape' ? 'landscape' : 'portrait', dims: { portrait: [Math.min(sz.w, sz.h), Math.max(sz.w, sz.h)], landscape: [Math.max(sz.w, sz.h), Math.min(sz.w, sz.h)] },
   };
+  g.pages = [{ top: 0, w: PW, h: PH, o: g.base }];
   if (pageless) {
     const avail = Math.max(360, (E.canvas?.clientWidth || 1000) / (E.zoom || 1) - 48);
     g.PW = Math.min(avail, 1040); g.ML = g.MR = Math.min(72, g.PW * .07); g.MT = 48; g.MB = 72;
+    g.pages = [{ top: 0, w: g.PW, h: 1e7, o: g.base }];
   }
   return g;
 }
@@ -26,7 +29,8 @@ export function geometry() {
 function units() {
   const out = [];
   for (const el of E.body.children) {
-    if (el.tagName === 'UL' || el.tagName === 'OL') { for (const li of el.children) out.push(li); }
+    if (el.tagName === 'UL' || el.tagName === 'OL') { for (const li of el.children) if (li.tagName === 'LI') out.push(li); }
+    else if (el.tagName === 'IMG') continue;
     else out.push(el);
   }
   return out;
@@ -71,6 +75,9 @@ function hfHeight(kind, width) {
   return max;
 }
 
+// Section orientation: <hr class="pb sb" data-o="landscape|portrait"> starts a new page whose section
+// (and every page after it, until the next section break) uses that orientation.
+// Pages are stacked top-to-bottom, left-aligned; body width = widest page, narrower pages get --sx right margin.
 export function paginateNow() {
   if (!E.doc || !E.body) return;
   const g = E.geo = geometry();
@@ -81,24 +88,50 @@ export function paginateNow() {
     if (fh) g.MB = Math.max(g.MB, g.HD + fh + 10);
   }
   const body = E.body;
+  for (const el of body.querySelectorAll('[style*="--pg"], [style*="--sx"]')) {
+    el.style.removeProperty('--pg'); el.style.removeProperty('--sx');
+    if (!el.getAttribute('style')) el.removeAttribute('style');
+  }
+  const us = units();
+  // orientation of every unit, from the section breaks before it
+  const orientOf = new Map();
+  let o = g.base, mixed = false;
+  if (!g.pageless) for (const el of us) {
+    if (el.tagName === 'HR' && el.classList.contains('sb')) { o = el.dataset.o === 'landscape' ? 'landscape' : 'portrait'; if (o !== g.base) mixed = true; }
+    orientOf.set(el, o);
+  }
+  if (mixed) {
+    const W = Math.max(g.dims.portrait[0], g.dims.landscape[0]);
+    g.PW = W; g.mixed = true;
+    for (const el of us) {
+      const sx = W - g.dims[orientOf.get(el)][0];
+      if (sx > 0) el.style.setProperty('--sx', sx + 'px');
+    }
+  }
   body.style.width = g.PW + 'px';
   body.style.padding = `${g.MT}px ${g.MR}px ${g.MB}px ${g.ML}px`;
   E.pages.style.width = g.PW + 'px';
-  for (const el of body.querySelectorAll('[style*="--pg"]')) {
-    el.style.removeProperty('--pg');
-    if (!el.getAttribute('style')) el.removeAttribute('style');
-  }
   E.fnOrder = [...body.querySelectorAll('sup.fn')].map(s => s.dataset.fn);
   const pageOf = new Map();
   if (g.pageless) {
     body.style.minHeight = '';
     E.pageCount = 1; E.pageOf = pageOf; E.pageNotes = [E.fnOrder.slice()];
+    layoutFloats();
     renderSheets();
     return;
   }
-  const step = g.PH + g.GAP;
-  const cTop = p => p * step + g.MT;
-  const cBot = p => p * step + g.PH - g.MB;
+  const pages = g.pages = [];
+  let cur = g.base;
+  const addPage = () => { const l = pages[pages.length - 1], [w, hh] = g.dims[cur]; pages.push({ top: l ? l.top + l.h + g.GAP : 0, w, h: hh, o: cur }); };
+  addPage();
+  const idxAt = y => {   // page index for y, growing the page list in the current section as needed
+    while (y >= pages[pages.length - 1].top + pages[pages.length - 1].h + g.GAP) addPage();
+    let i = pages.length - 1;
+    while (i > 0 && pages[i].top > y) i--;
+    return i;
+  };
+  const cTop = p => pages[p].top + g.MT;
+  const cBot = p => pages[p].top + pages[p].h - g.MB;
   const nh = E.fnOrder.length ? noteHeights(g.PW - g.ML - g.MR) : new Map();
   const notes = [[]];
   let p = 0, reserve = 0, force = false;
@@ -106,17 +139,21 @@ export function paginateNow() {
     for (let k = 0; k < 3; k++) {
       const d = target - el.offsetTop;
       if (Math.abs(d) < .5) break;
-      const cur = parseFloat(el.style.getPropertyValue('--pg')) || 0;
-      el.style.setProperty('--pg', (cur + d) + 'px');
+      const c = parseFloat(el.style.getPropertyValue('--pg')) || 0;
+      el.style.setProperty('--pg', (c + d) + 'px');
     }
   };
-  const newPage = q => { p = q; reserve = 0; notes[p] ||= []; };
+  const newPage = q => { while (pages.length <= q) addPage(); p = q; reserve = 0; notes[p] ||= []; };
 
-  for (const el of units()) {
-    if (el.tagName === 'HR' && el.classList.contains('pb')) { pageOf.set(el, p); force = true; continue; }
+  for (const el of us) {
+    if (el.tagName === 'HR' && el.classList.contains('pb')) {
+      pageOf.set(el, p); force = true;
+      if (el.classList.contains('sb')) { cur = orientOf.get(el) || g.base; pages.length = p + 1; }
+      continue;
+    }
     let top = el.offsetTop;
     const hgt = el.offsetHeight;
-    const sp = Math.floor(top / step);
+    const sp = idxAt(top);
     if (sp > p) newPage(sp);
     const fns = el.querySelector ? [...el.querySelectorAll('sup.fn')].map(s => s.dataset.fn) : [];
     const fnH = (pg) => fns.length ? fns.reduce((a, id) => a + (nh.get(id) || 0), 0) + (notes[pg]?.length ? 0 : SEP_H) : 0;
@@ -125,16 +162,42 @@ export function paginateNow() {
     if (top < cTop(p)) { shift(el, cTop(p)); top = el.offsetTop; }
     pageOf.set(el, p);
     if (fns.length) { reserve += fnH(p); notes[p].push(...fns); }
-    const endP = Math.floor((top + hgt - 1) / step);
+    const endP = idxAt(top + hgt - 1);
     if (endP > p) newPage(endP);
   }
   if (force) newPage(p + 1);
+  pages.length = p + 1;
   E.pageCount = p + 1;
   E.pageOf = pageOf;
   E.pageNotes = notes;
-  body.style.minHeight = (E.pageCount * step - g.GAP) + 'px';
+  const last = pages[pages.length - 1];
+  body.style.minHeight = (last.top + last.h) + 'px';
+  layoutFloats();
   renderSheets();
 }
+
+// Floating images (data-wrap behind/front) sit at a fixed spot on a page: data-pg, data-x, data-y (px from the page's
+// top-left corner). Rotation / flip (data-rot, data-flip) apply to every image.
+export function imgStyle(img) {
+  const rot = +img.dataset.rot || 0, f = img.dataset.flip || '';
+  img.style.rotate = rot ? rot + 'deg' : '';
+  img.style.scale = f === 'h' ? '-1 1' : f === 'v' ? '1 -1' : f === 'hv' ? '-1 -1' : '';
+  const fl = img.dataset.wrap === 'behind' || img.dataset.wrap === 'front';
+  if (!fl) { img.style.left = img.style.top = img.style.zIndex = ''; }
+  else {
+    const pages = E.geo.pages, pg = Math.max(0, Math.min(pages.length - 1, +img.dataset.pg || 0));
+    img.style.left = (+img.dataset.x || 0) + 'px';
+    img.style.top = (pages[pg].top + (+img.dataset.y || 0)) + 'px';
+    const z = Math.max(-999, Math.min(999, +img.dataset.z || 0));
+    img.style.zIndex = img.dataset.wrap === 'behind' ? String(-1000 + z) : String(1000 + z);
+  }
+  if (!img.getAttribute('style')) img.removeAttribute('style');
+}
+function layoutFloats() {
+  for (const img of E.body.querySelectorAll('img[data-wrap], img[data-rot], img[data-flip]')) imgStyle(img);
+}
+export const pageTop = i => E.geo?.pages?.[Math.max(0, Math.min((E.geo.pages.length || 1) - 1, i))]?.top || 0;
+export const pageBox = i => { const ps = E.geo?.pages || [{ top: 0, w: 800, h: 1100 }]; return ps[Math.max(0, Math.min(ps.length - 1, i))]; };
 
 function fieldValue(f, i) {
   if (f === 'page') return String(i + 1);
@@ -154,11 +217,12 @@ let lastSig = '';
 export function renderSheets(force = false) {
   const g = E.geo, d = E.doc, pg = d.page;
   const n = g.pageless ? 1 : E.pageCount;
-  const step = g.PH + g.GAP;
-  const totalH = g.pageless ? Math.max(E.body.offsetHeight, (E.canvas.clientHeight / E.zoom) - 120) : n * step - g.GAP;
+  const P = i => g.pages[i] || g.pages[g.pages.length - 1];
+  const last = P(n - 1);
+  const totalH = g.pageless ? Math.max(E.body.offsetHeight, (E.canvas.clientHeight / E.zoom) - 120) : last.top + last.h;
   E.pages.style.height = totalH + 'px';
   const editing = E.hfEditing;
-  const sig = JSON.stringify([n, g, pg.header, pg.footer, pg.firstDiff, pg.color, pg.wm, pg.border, d.title, E.pageNotes, d.footnotes, E.fnOrder, editing?.page, editing?.kind]);
+  const sig = JSON.stringify([n, g, g.pages, pg.header, pg.footer, pg.firstDiff, pg.color, pg.wm, pg.border, d.title, E.pageNotes, d.footnotes, E.fnOrder, editing?.page, editing?.kind]);
   if (sig === lastSig && !force && E.bg.childElementCount === n) { E.layout?.(); return; }
   lastSig = sig;
 
@@ -167,9 +231,10 @@ export function renderSheets(force = false) {
   while (bg.childElementCount > n) bg.lastChild.remove();
   while (bg.childElementCount < n) bg.append(h('div', { class: 'sheet' }));
   [...bg.children].forEach((s, i) => {
-    s.style.top = i * step + 'px';
-    s.style.width = g.PW + 'px';
-    s.style.height = (g.pageless ? totalH : g.PH) + 'px';
+    s.style.top = P(i).top + 'px';
+    s.style.width = (g.pageless ? g.PW : P(i).w) + 'px';
+    s.style.height = (g.pageless ? totalH : P(i).h) + 'px';
+    s.dataset.o = P(i).o;
     s.style.background = pg.color || '#fff';
     s.replaceChildren();
     if (pg.wm && !g.pageless) s.append(watermark(pg.wm));
@@ -186,8 +251,9 @@ export function renderSheets(force = false) {
   [...fg.children].forEach(c => { if (c !== keep && !(activeNote && c.contains(activeNote))) c.remove(); });
   for (let i = 0; i < n; i++) {
     const existing = [...fg.children].find(c => +c.dataset.p === i);
-    if (existing) { existing.style.top = i * step + 'px'; positionNotes(existing, i); continue; }
-    const pf = h('div', { class: 'pfg', dataset: { p: i }, style: { position: 'absolute', left: 0, top: i * step + 'px', width: g.PW + 'px', height: g.PH + 'px' } });
+    if (existing && existing.dataset.w == P(i).w) { existing.style.top = P(i).top + 'px'; positionNotes(existing, i); continue; }
+    existing?.remove();
+    const pf = h('div', { class: 'pfg', dataset: { p: i, w: P(i).w }, style: { position: 'absolute', left: 0, top: P(i).top + 'px', width: (g.pageless ? g.PW : P(i).w) + 'px', height: (g.pageless ? totalH : P(i).h) + 'px' } });
     if (!g.pageless) {
       const hdr = h('div', { class: 'hf hdr', dataset: { kind: 'header', p: i }, style: { height: g.MT + 'px', padding: `${g.HD}px ${g.MR}px 0 ${g.ML}px` } }, h('div', { class: 'hf-in doc-root', html: hfHtml('header', i) }));
       const ftr = h('div', { class: 'hf ftr', dataset: { kind: 'footer', p: i }, style: { height: g.MB + 'px', padding: `0 ${g.MR}px ${g.HD}px ${g.ML}px` } }, h('div', { class: 'hf-in doc-root', html: hfHtml('footer', i) }));
@@ -233,8 +299,10 @@ function watermark(wm) {
 // Page index (0-based) for a y coordinate in page space.
 export function pageAtY(y) {
   const g = E.geo;
-  if (!g || g.pageless) return 0;
-  return Math.max(0, Math.min(E.pageCount - 1, Math.floor(y / (g.PH + g.GAP))));
+  if (!g || g.pageless || !g.pages?.length) return 0;
+  let i = g.pages.length - 1;
+  while (i > 0 && g.pages[i].top > y) i--;
+  return i;
 }
 export function caretPage() {
   const s = getSelection();

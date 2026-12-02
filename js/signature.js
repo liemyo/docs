@@ -157,7 +157,7 @@ export function removeBackground(src, opt = {}) {
   x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad);
   const c = document.createElement('canvas'); c.width = x1 - x0 + 1; c.height = y1 - y0 + 1;
   c.getContext('2d').putImageData(out, -x0, -y0);
-  return { canvas: c, inkShare: ink / (w * h), hasAlpha };
+  return { canvas: c, inkShare: ink / (w * h), hasAlpha, x0, y0, w, h };   // x0/y0: where the trimmed result sat in the source (Docs keeps image position)
 }
 
 /* ---------------- kanvas ---------------- */

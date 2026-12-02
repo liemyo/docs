@@ -80,6 +80,11 @@ class Writer {
     const t = el.tagName;
     if (t === 'UL' || t === 'OL') return this.list(el, 0, pc, null);
     if (t === 'TABLE') return this.table(el);
+    if (t === 'HR' && el.classList.contains('sb') && this.sect) {   // section break (next page) → ends the current section
+      const x = `<w:p><w:pPr>${this.sect(this.secO, this.secN++)}</w:pPr></w:p>`;
+      this.secO = el.dataset.o === 'landscape' ? 'landscape' : 'portrait';
+      return x;
+    }
     if (t === 'HR') return el.classList.contains('pb') ? '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
       : '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="B7BCC2"/></w:pBdr><w:spacing w:before="120" w:after="120"/></w:pPr></w:p>';
     if (t === 'BLOCKQUOTE') return this.blocks(el, { ...pc, quote: true });
@@ -351,13 +356,26 @@ class Writer {
       this.media.push({ name, bytes: info.bytes });
       info.rid = this.rel('http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', 'media/' + name);
     }
+    const wrap = img.dataset.wrap || (img.classList.contains('wrap-l') ? 'wrap-l' : img.classList.contains('wrap-r') ? 'wrap-r' : '');
+    const fl = wrap === 'behind' || wrap === 'front';
     let w = img.style.width ? (/%$/.test(img.style.width) ? parseFloat(img.style.width) / 100 * this.CW : toPx(img.style.width)) : (+img.getAttribute('width') || info.w);
-    w = Math.min(w || info.w, this.CW);
-    const hgt = w * info.h / info.w;
+    w = w || info.w;
+    let hgt = img.style.height && !/%$/.test(img.style.height) ? toPx(img.style.height) : w * info.h / info.w;
+    if (!fl && w > this.CW) { hgt *= this.CW / w; w = this.CW; }
     const id = this.pic++;
     const cx = EMU(w), cy = EMU(hgt);
     const alt = X(img.getAttribute('alt') || '');
-    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Gambar ${id}" descr="${alt}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="Gambar ${id}" descr="${alt}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${info.rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+    const rot = ((+img.dataset.rot || 0) % 360 + 360) % 360, fp = img.dataset.flip || '';
+    const xf = `<a:xfrm${rot ? ` rot="${Math.round(rot * 60000)}"` : ''}${fp.includes('h') ? ' flipH="1"' : ''}${fp.includes('v') ? ' flipV="1"' : ''}><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>`;
+    const pic = `<wp:docPr id="${id}" name="Gambar ${id}" descr="${alt}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="Gambar ${id}" descr="${alt}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${info.rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr>${xf}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>`;
+    if (fl) {
+      const z = Math.max(-999, Math.min(999, +img.dataset.z || 0)) + 1000 + (wrap === 'front' ? 2000 : 0);
+      return `<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${251658240 + z}" behindDoc="${wrap === 'behind' ? 1 : 0}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>${EMU(+img.dataset.x || 0)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>${EMU(+img.dataset.y || 0)}</wp:posOffset></wp:positionV><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>${pic}</wp:anchor></w:drawing></w:r>`;
+    }
+    if (wrap === 'wrap-l' || wrap === 'wrap-r') {
+      return `<w:r><w:drawing><wp:anchor distT="50800" distB="50800" distL="152400" distR="152400" simplePos="0" relativeHeight="${251658240 + this.pic}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:align>${wrap === 'wrap-l' ? 'left' : 'right'}</wp:align></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapSquare wrapText="bothSides"/>${pic}</wp:anchor></w:drawing></w:r>`;
+    }
+    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/>${pic}</wp:inline></w:drawing></w:r>`;
   }
 
   footnoteRef(id) {
@@ -421,7 +439,17 @@ export async function buildDocx(doc, html) {
   let cn = 0;
   for (const c of doc.comments || []) if (!c.resolved && w.cLast.has(c.id)) w.comments.set(c.id, { n: cn++, c });
   await w.prepareImages(root);
-  const body = w.blocks(root) || '<w:p/>';
+  // floating images: put each in a paragraph on its own page (Word positions them against the anchor's page)
+  if (doc._topPages) {
+    const kids = [...root.children];
+    for (const img of root.querySelectorAll('img[data-wrap="behind"], img[data-wrap="front"]')) {
+      const pgI = +img.dataset.pg || 0;
+      let top = img; while (top.parentNode && top.parentNode !== root) top = top.parentNode;
+      if (doc._topPages[kids.indexOf(top)] === pgI) continue;
+      const host = kids.find((k, i) => doc._topPages[i] === pgI && /^(P|H[1-6])$/.test(k.tagName));
+      if (host) host.prepend(img);
+    }
+  }
   const pg = doc.page;
   const hf = [];
   const part = (kind, html, type) => {
@@ -440,7 +468,11 @@ export async function buildDocx(doc, html) {
   if (pg.firstDiff) refs += part('header', pg.header.first || '<p></p>', 'first') + part('footer', pg.footer.first || '<p></p>', 'first');
   const mg = pg.margins;
   const pgBorders = pg.border ? `<w:pgBorders w:offsetFrom="page">${['top', 'left', 'bottom', 'right'].map(k => `<w:${k} w:val="single" w:sz="${Math.round((pg.border.w || 1) * 6)}" w:space="${Math.min(31, Math.round((pg.border.offset ?? 24) * .75))}" w:color="${hex(pg.border.color) || '000000'}"/>`).join('')}</w:pgBorders>` : '';
-  const sect = `<w:sectPr>${refs}<w:pgSz w:w="${TW(w.W)}" w:h="${TW(w.H)}"${pg.orient === 'landscape' ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${TW(cm2px(mg.t))}" w:right="${TW(cm2px(mg.r))}" w:bottom="${TW(cm2px(mg.b))}" w:left="${TW(cm2px(mg.l))}" w:header="${TW(cm2px(pg.hfDist ?? 1.27))}" w:footer="${TW(cm2px(pg.hfDist ?? 1.27))}" w:gutter="0"/>${pgBorders}${pg.firstDiff ? '<w:titlePg/>' : ''}</w:sectPr>`;
+  const sz = paperPx(pg.size), short = Math.min(sz.w, sz.h), long = Math.max(sz.w, sz.h);
+  w.secO = pg.orient === 'landscape' ? 'landscape' : 'portrait'; w.secN = 0;
+  w.sect = (o, n) => `<w:sectPr>${refs}<w:pgSz w:w="${TW(o === 'landscape' ? long : short)}" w:h="${TW(o === 'landscape' ? short : long)}"${o === 'landscape' ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${TW(cm2px(mg.t))}" w:right="${TW(cm2px(mg.r))}" w:bottom="${TW(cm2px(mg.b))}" w:left="${TW(cm2px(mg.l))}" w:header="${TW(cm2px(pg.hfDist ?? 1.27))}" w:footer="${TW(cm2px(pg.hfDist ?? 1.27))}" w:gutter="0"/>${pgBorders}${pg.firstDiff && n === 0 ? '<w:titlePg/>' : ''}</w:sectPr>`;
+  const body = w.blocks(root) || '<w:p/>';
+  const sect = w.sect(w.secO, w.secN);
   const bgc = hex(pg.color);
   const docXml = `${HDR}<w:document ${NS}>${bgc && bgc !== 'FFFFFF' ? `<w:background w:color="${bgc}"/>` : ''}<w:body>${body}${sect}</w:body></w:document>`;
 

@@ -22,7 +22,9 @@ export async function exportDoc(doc, html, kind) {
   try {
     if (kind === 'docx') {
       toast('Menyiapkan dokumen Word…', { ms: 1500 });
-      const blob = await buildDocx({ ...doc, author: me() }, body);
+      // page of every top-level block, so floating images can be anchored on the right page in Word
+      const topPages = doc === E.doc && E.body ? [...E.body.children].map(el => E.pageOf?.get(el) ?? (el.firstElementChild ? E.pageOf?.get(el.firstElementChild) : null) ?? null) : null;
+      const blob = await buildDocx({ ...doc, author: me(), _topPages: topPages }, body);
       downloadBlob(blob, name + '.docx');
     } else if (kind === 'html') {
       downloadBlob(new Blob([await standaloneHtml(doc, body)], { type: 'text/html' }), name + '.html');
@@ -123,7 +125,7 @@ export function htmlToMd(root, doc) {
 }
 
 /* ---------------- Print / PDF ---------------- */
-let pageStyle = null;
+let pageStyle = null, printBox = null;
 export function prepPrint() {
   if (E.printing || !E.doc) return;
   E.printing = true;
@@ -131,8 +133,27 @@ export function prepPrint() {
   E.zoom = 1;
   E.paginateNow();
   const g = E.geo;
-  pageStyle?.remove();
-  pageStyle = h('style', null, `@page{size:${g.PW}px ${g.PH}px;margin:0}`);
+  pageStyle?.remove(); printBox?.remove();
+  const ps = g.pages?.length ? g.pages : [{ top: 0, w: g.PW, h: g.PH, o: 'portrait' }];
+  const mixed = ps.some(p => p.w !== ps[0].w || p.h !== ps[0].h);
+  if (!mixed) pageStyle = h('style', null, `@page{size:${ps[0].w}px ${ps[0].h}px;margin:0}`);
+  else {
+    // Pages of different orientation: print one clipped copy of the page stack per sheet, each on a named @page.
+    const [pw, ph] = g.dims.portrait, [lw, lh] = g.dims.landscape;
+    pageStyle = h('style', null, `@page{margin:0}@page pgP{size:${pw}px ${ph}px;margin:0}@page pgL{size:${lw}px ${lh}px;margin:0}`);
+    printBox = h('div', { class: 'print-pages' });
+    const H = E.pages.style.height;
+    for (const p of ps) {
+      const inner = h('div', { class: 'pp-in', style: { top: -p.top + 'px', width: g.PW + 'px', height: H } });
+      const body = E.body.cloneNode(true);
+      body.removeAttribute('contenteditable');
+      body.querySelectorAll('.sel').forEach(x => x.classList.remove('sel'));
+      inner.append(E.bg.cloneNode(true), body, E.fg.cloneNode(true));
+      printBox.append(h('div', { class: 'pp ' + (p.o === 'landscape' ? 'pgL' : 'pgP'), style: { width: p.w + 'px', height: p.h + 'px' } }, inner));
+    }
+    document.body.append(printBox);
+    document.documentElement.classList.add('print-mixed');
+  }
   document.head.append(pageStyle);
   E.layout();
 }
@@ -140,6 +161,8 @@ export function endPrint() {
   if (!E.printing) return;
   E.printing = false;
   pageStyle?.remove(); pageStyle = null;
+  printBox?.remove(); printBox = null;
+  document.documentElement.classList.remove('print-mixed');
   E.zoom = E._zoomBefore || 1;
   E.paginateNow();
   E.layout();

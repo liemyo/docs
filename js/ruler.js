@@ -23,7 +23,8 @@ export function initRuler() {
 export function drawRuler() {
   if (!cv || !E.view.ruler || !E.geo) return;
   const g = E.geo, z = E.zoom;
-  const W = g.PW * z, Hh = 26;
+  const PW = g.mixed ? (g.pages?.[E.caretPage?.() ?? E.scrollPage?.() ?? 0]?.w || g.PW) : g.PW;
+  const W = PW * z, Hh = 26;
   const dpr = devicePixelRatio || 1;
   E.ruler.style.width = W + 'px';
   E.ruler.style.marginLeft = E.zoomer.style.marginLeft;
@@ -32,7 +33,7 @@ export function drawRuler() {
   x.scale(dpr, dpr);
   const cs = getComputedStyle(document.documentElement);
   const tx = cs.getPropertyValue('--tx3').trim() || '#666';
-  const ml = g.ML * z, mr = (g.PW - g.MR) * z;
+  const ml = g.ML * z, mr = (PW - g.MR) * z;
   x.fillStyle = cs.getPropertyValue('--hov').trim() || 'rgba(0,0,0,.06)';
   x.fillRect(0, 0, ml, Hh); x.fillRect(mr, 0, W - mr, Hh);
   x.fillStyle = cs.getPropertyValue('--field-h').trim() || '#fff';

@@ -1,6 +1,7 @@
 /* Document content — shared by editor, thumbnails, print and HTML export */
 
 @property --pg { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --sx { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @property --sb { syntax: '*'; inherits: false; }
 @property --sa { syntax: '*'; inherits: false; }
 
@@ -21,6 +22,7 @@
 .doc-root :is(p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, ul, ol, table, hr, div, figure) {
   margin-top: calc(var(--sb, var(--sbd, 0pt)) + var(--pg, 0px));
   margin-bottom: var(--sa, var(--sad, 0pt));
+  margin-right: var(--sx, 0px);
 }
 .doc-root p { --sbd: var(--n-sb, 0pt); --sad: var(--n-sa, 0pt); }
 .doc-root :is(ul, ol) :is(ul, ol) { margin-top: 0; margin-bottom: 0; }
@@ -66,7 +68,7 @@
 }
 .doc-root ul.checklist > li[data-checked="true"] { color: #80868b; text-decoration: line-through; }
 
-.doc-root table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+.doc-root table { border-collapse: collapse; width: calc(100% - var(--sx, 0px)); table-layout: fixed; }
 .doc-root td, .doc-root th { border: 1px solid #000; padding: 5pt; vertical-align: top; text-align: left; overflow-wrap: break-word; min-width: 18px; }
 .doc-root th { font-weight: 700; background: #f3f3f3; }
 .doc-root table.nb td, .doc-root table.nb th { border-color: transparent; }
@@ -76,6 +78,8 @@
 .doc-root img.wrap-l { float: left; margin: 4pt 12pt 4pt 0; }
 .doc-root img.wrap-r { float: right; margin: 4pt 0 4pt 12pt; }
 .doc-root img.break { display: block; margin: 6pt auto; }
+/* Floating images: fixed spot on a page, behind or in front of the text (position set by paginate.js) */
+.doc-root img[data-wrap="behind"], .doc-root img[data-wrap="front"] { position: absolute; max-width: none; margin: 0; float: none; display: block; -webkit-user-drag: none; user-select: none; }
 .doc-root .cols { column-gap: 36px; column-fill: balance; }
 .doc-root .cols > :first-child { margin-top: 0; }
 .doc-root p.dropcap::first-letter { float: left; font-size: 3.3em; line-height: .82; padding: 4px 8px 0 0; font-weight: 600; }
@@ -108,12 +112,17 @@
 .doc-body.show-np :is(p, h1, h2, h3, h4, h5, h6, li)::after { content: "¶"; color: #9aa0a6; font: 400 .85em Arial, sans-serif; margin-left: 1px; }
 .doc-body hr.pb::after { content: ""; display: none; }
 .doc-body.show-np hr.pb::after, .pageless .doc-body hr.pb::after { display: block; content: "Pemisah halaman"; text-align: center; font: 500 10px var(--ui, Arial); color: #80868b; border-top: 1px dashed #b0b6bd; padding-top: 2px; margin: 6px 0; letter-spacing: .04em; }
+.doc-body.show-np hr.pb.sb[data-o="landscape"]::after, .pageless .doc-body hr.pb.sb[data-o="landscape"]::after { content: "Pemisah bagian · halaman berikutnya lanskap (mendatar)"; }
+.doc-body.show-np hr.pb.sb:not([data-o="landscape"])::after, .pageless .doc-body hr.pb.sb:not([data-o="landscape"])::after { content: "Pemisah bagian · halaman berikutnya potret (tegak)"; }
 .doc-body .bm::before { content: ""; position: absolute; left: -4px; top: -2px; width: 8px; height: 10px; background: #1a73e8; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 70%, 0 100%); }
 .doc-body .eq:hover, .doc-body .chip:hover { box-shadow: 0 0 0 1px #8ab4f8; border-radius: 4px; }
 .doc-body .toc { border-radius: 4px; outline: 1px solid transparent; outline-offset: 4px; transition: outline-color .15s; }
 .doc-body .toc:hover { outline-color: #c6dafc; }
 .doc-body img { cursor: default; }
+.doc-body img[data-wrap="behind"], .doc-body img[data-wrap="front"] { cursor: move; }
 .doc-body img.sel { outline: 1.5px solid #1a73e8; }
+.doc-body img.sel::selection, .doc-body img[data-wrap]::selection { background: transparent; }
+.doc-body img[data-wrap].sel { outline: 0; }
 .doc-body .ph-empty::before { content: attr(data-ph); color: #9aa0a6; position: absolute; pointer-events: none; }
 
 html.paper-dark .sheet { background: #1f2023; }

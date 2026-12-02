@@ -2,6 +2,7 @@
 import { E } from './state.js';
 import { h, icon, toast, ask, readFile, dialog, field, esc } from './ui.js';
 import { signaturePanel, defaultSize } from './signature.js';
+import { pageAtY, pageBox, imgStyle } from './paginate.js';
 
 const MAX_SIDE = 2400;
 
@@ -22,16 +23,55 @@ export async function shrink(dataUrl, type = '') {
 export function loadImg(src) {
   return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
 }
-function contentWidth() { const g = E.geo; return g.PW - g.ML - g.MR; }
+// Content width of the page the caret (or the given image) is on — pages of a landscape section are wider.
+function contentWidth(el) {
+  const g = E.geo;
+  let pg = 0;
+  try { pg = el ? pageAtY(boxOf(el).top) : (E.caretPage?.() ?? 0); } catch { }
+  return pageBox(pg).w - g.ML - g.MR;
+}
 
-export async function insertImage(dataUrl, { alt = '', remote = false } = {}) {
+// Caret position in page space: {pg, x, y} (x/y from the page's top-left corner).
+function caretSpot() {
+  const r = E.range();
+  if (!r) return null;
+  let rect = r.getClientRects()[0];
+  if (!rect || (!rect.width && !rect.height)) { const n = r.startContainer; rect = (n.nodeType === 1 ? (n.childNodes[r.startOffset] || n) : n.parentElement).getBoundingClientRect?.(); }
+  if (!rect) return null;
+  const pr = E.pages.getBoundingClientRect(), z = E.zoom;
+  const X = (rect.left - pr.left) / z, Y = (rect.top - pr.top) / z;
+  const pg = pageAtY(Y), b = pageBox(pg);
+  return { pg, x: X, y: Y - b.top };
+}
+
+// Images are placed BEHIND the text by default (like a picture "Di belakang teks" in Word / Google Docs),
+// at the caret's spot on the page. Pass mode:'inline' for an image that flows with the text.
+export async function insertImage(dataUrl, { alt = '', remote = false, mode = 'behind' } = {}) {
   if (!E.canEdit()) return;
-  let w = 0;
-  try { const i = await loadImg(dataUrl); w = Math.min(i.naturalWidth, contentWidth()); } catch { if (!remote) { toast('Gambar tidak dapat dibaca'); return; } }
+  let w = 0, ratio = 0;
+  try { const i = await loadImg(dataUrl); w = Math.min(i.naturalWidth, contentWidth()); ratio = i.naturalHeight / i.naturalWidth; } catch { if (!remote) { toast('Gambar tidak dapat dibaca'); return; } }
   let src = dataUrl, extra = '';
   if (!remote) { const id = E.addAsset(dataUrl); src = E.assetURL(id); extra = ` data-asset="${id}"`; }
+  if (mode !== 'inline' && w && ratio && !E.doc.page.pageless) {
+    E.restoreSel();
+    const sp = caretSpot();
+    if (sp) {
+      const g = E.geo, b = pageBox(sp.pg);
+      let hh = w * ratio;
+      const maxH = b.h - g.MT - g.MB;
+      if (hh > maxH) { w = w * maxH / hh; hh = maxH; }
+      const x = Math.max(0, Math.min(b.w - w, w >= contentWidth() - 4 ? g.ML : sp.x));
+      const y = Math.max(0, Math.min(b.h - hh, sp.y));
+      const z = topZ(mode) + 1;
+      E.insertHTML(`<img src="${esc(src)}"${extra} alt="${esc(alt)}" data-wrap="${mode}" data-pg="${sp.pg}" data-x="${r1(x)}" data-y="${r1(y)}" data-z="${z}" style="width:${r1(w)}px;height:${r1(hh)}px">`);
+      const img = [...E.body.querySelectorAll(`img[data-wrap="${mode}"]`)].find(i => +i.dataset.z === z && i.getAttribute('src') === src);
+      if (img) { fixParent(img); requestAnimationFrame(() => select(img)); }
+      return;
+    }
+  }
   E.insertHTML(`<img src="${esc(src)}"${extra} alt="${esc(alt)}"${w ? ` style="width:${Math.round(w)}px"` : ''}>`);
 }
+const r1 = v => Math.round(v * 10) / 10;
 export async function insertFiles(files) {
   for (const f of files) {
     if (!f.type.startsWith('image/')) continue;
@@ -101,12 +141,180 @@ export async function replaceSignature(img) {
   E.hist.before();
   const id = E.addAsset(sig.url);
   img.dataset.asset = id; img.dataset.sig = '1'; img.src = E.assetURL(id);
-  if (hh > 4) img.style.width = Math.round(Math.min(contentWidth(), hh * sig.w / sig.h)) + 'px';
+  if (hh > 4) { img.style.width = Math.round(Math.min(isFloat(img) ? 2000 : contentWidth(img), hh * sig.w / sig.h)) + 'px'; if (img.style.height) img.style.height = Math.round(hh) + 'px'; }
   E.changed();
   if (selected() === img) position();
 }
 
-/* ---------- Selection & resize ---------- */
+/* ---------- Layout modes ---------- */
+// inline | wrap-l | wrap-r | break (flow with the text) · behind | front (free position on the page)
+export const MODES = [
+  ['inline', 'Sejajar dengan teks', 'format_image_left'],
+  ['wrap-l', 'Bungkus teks (gambar di kiri)', 'wrap_text'],
+  ['wrap-r', 'Bungkus teks (gambar di kanan)', 'format_image_right'],
+  ['break', 'Pisahkan teks (atas & bawah)', 'align_horizontal_center'],
+  ['behind', 'Di belakang teks', 'flip_to_back'],
+  ['front', 'Di depan teks', 'flip_to_front'],
+];
+export const isFloat = img => img?.dataset?.wrap === 'behind' || img?.dataset?.wrap === 'front';
+export function modeOf(img) {
+  if (isFloat(img)) return img.dataset.wrap;
+  for (const k of ['wrap-l', 'wrap-r', 'break']) if (img.classList.contains(k)) return k;
+  return 'inline';
+}
+// Box of the image without rotation, in page-stack coordinates (unscaled).
+function boxOf(img) {
+  let x = 0, y = 0, el = img;
+  while (el && el !== E.pages) { x += el.offsetLeft; y += el.offsetTop; el = el.offsetParent; }
+  return { left: x, top: y, w: img.offsetWidth, h: img.offsetHeight };
+}
+const floats = () => [...E.body.querySelectorAll('img[data-wrap="behind"], img[data-wrap="front"]')];
+function topZ(layer) { let m = 0; for (const i of E.body.querySelectorAll(`img[data-wrap="${layer}"]`)) m = Math.max(m, +i.dataset.z || 0); return m; }
+function renumber(layer) {
+  floats().filter(i => i.dataset.wrap === layer).sort((a, b) => (+a.dataset.z || 0) - (+b.dataset.z || 0)).forEach((i, k) => { i.dataset.z = k + 1; });
+}
+// A floating image must be positioned against the document body: lift it out of checklists, columns or tables.
+function fixParent(img) {
+  if (img.offsetParent === E.body || !img.isConnected) return;
+  let top = img;
+  while (top.parentNode && top.parentNode !== E.body) top = top.parentNode;
+  let host = /^(P|H[1-6])$/.test(top.tagName) && top !== img ? top : null;
+  if (!host) { let s = top.previousElementSibling; while (s && !/^(P|H[1-6])$/.test(s.tagName)) s = s.previousElementSibling; host = s; }
+  if (!host) { let s = top.nextElementSibling; while (s && !/^(P|H[1-6])$/.test(s.tagName)) s = s.nextElementSibling; host = s; }
+  if (!host) { host = document.createElement('p'); host.innerHTML = '<br>'; top.before(host); }
+  host.prepend(img);
+}
+
+export function setMode(mode, img = selected()) {
+  if (!img || !E.canEdit()) return;
+  const was = modeOf(img);
+  if (was === mode) return;
+  E.hist.before();
+  if (mode === 'behind' || mode === 'front') {
+    if (!isFloat(img)) {
+      const b = boxOf(img), pg = pageAtY(b.top + b.h / 2), pb = pageBox(pg);
+      img.classList.remove('wrap-l', 'wrap-r', 'break');
+      if (!img.className) img.removeAttribute('class');
+      Object.assign(img.dataset, { pg, x: r1(Math.max(0, Math.min(pb.w - b.w, b.left))), y: r1(Math.max(0, Math.min(pb.h - b.h, b.top - pb.top))) });
+      img.style.width = r1(b.w) + 'px'; img.style.height = r1(b.h) + 'px';
+    }
+    img.dataset.wrap = mode;
+    img.dataset.z = topZ(mode) + 1;
+    fixParent(img);
+  } else {
+    if (isFloat(img)) {
+      for (const k of ['wrap', 'pg', 'x', 'y', 'z']) delete img.dataset[k];
+      img.style.left = img.style.top = img.style.zIndex = '';
+      const cw = contentWidth(img), w = img.offsetWidth;
+      if (w > cw) { const k = cw / w; img.style.width = r1(cw) + 'px'; if (img.style.height) img.style.height = r1(img.offsetHeight * k) + 'px'; }
+    }
+    img.classList.remove('wrap-l', 'wrap-r', 'break');
+    if (mode !== 'inline') img.classList.add(mode);
+    if (!img.className) img.removeAttribute('class');
+  }
+  imgStyle(img);
+  E.changed();
+  requestAnimationFrame(() => { if (selected() === img) { rebuild(); } });
+}
+// Z order. "Paling bawah" = behind the text, under every other image.
+export function arrange(kind, img = selected()) {
+  if (!img || !E.canEdit()) return;
+  E.hist.before();
+  if (kind === 'top') { if (img.dataset.wrap !== 'front') setLayer(img, 'front'); img.dataset.z = topZ('front') + 1; }
+  else if (kind === 'bottom') { if (img.dataset.wrap !== 'behind') setLayer(img, 'behind'); img.dataset.z = Math.min(0, ...floats().filter(i => i.dataset.wrap === 'behind' && i !== img).map(i => +i.dataset.z || 0)) - 1; }
+  else {
+    if (!isFloat(img)) setLayer(img, kind === 'up' ? 'front' : 'behind');
+    const same = floats().filter(i => i.dataset.wrap === img.dataset.wrap).sort((a, b) => (+a.dataset.z || 0) - (+b.dataset.z || 0));
+    const k = same.indexOf(img), j = kind === 'up' ? k + 1 : k - 1;
+    if (j >= 0 && j < same.length) { const t = same[j].dataset.z; same[j].dataset.z = img.dataset.z; img.dataset.z = t; }
+    else if (kind === 'up' && img.dataset.wrap === 'behind') { img.dataset.wrap = 'front'; img.dataset.z = 0; }
+    else if (kind === 'down' && img.dataset.wrap === 'front') { img.dataset.wrap = 'behind'; img.dataset.z = topZ('behind') + 1; }
+  }
+  renumber('behind'); renumber('front');
+  floats().forEach(imgStyle);
+  E.changed();
+  requestAnimationFrame(rebuild);
+}
+function setLayer(img, layer) {
+  if (!isFloat(img)) {
+    const b = boxOf(img), pg = pageAtY(b.top + b.h / 2), pb = pageBox(pg);
+    img.classList.remove('wrap-l', 'wrap-r', 'break');
+    if (!img.className) img.removeAttribute('class');
+    Object.assign(img.dataset, { pg, x: r1(Math.max(0, Math.min(pb.w - b.w, b.left))), y: r1(Math.max(0, Math.min(pb.h - b.h, b.top - pb.top))) });
+    img.style.width = r1(b.w) + 'px'; img.style.height = r1(b.h) + 'px';
+    fixParent(img);
+  }
+  img.dataset.wrap = layer;
+}
+
+/* ---------- Page placement helpers ---------- */
+export function placeOnPage(kind, img = selected()) {
+  if (!img || !E.canEdit()) return;
+  E.hist.before();
+  if (!isFloat(img)) { setLayer(img, 'behind'); img.dataset.z = topZ('behind') + 1; }
+  const g = E.geo, pg = +img.dataset.pg || 0, b = pageBox(pg);
+  const nat = img.naturalWidth && img.naturalHeight ? img.naturalHeight / img.naturalWidth : img.offsetHeight / img.offsetWidth;
+  let w = img.offsetWidth, hh = img.offsetHeight, x = +img.dataset.x || 0, y = +img.dataset.y || 0;
+  if (kind === 'fill') { w = b.w; hh = b.h; x = 0; y = 0; }
+  else if (kind === 'fit') { const k = Math.min(b.w / w, b.h / hh); w *= k; hh *= k; x = (b.w - w) / 2; y = (b.h - hh) / 2; }
+  else if (kind === 'margins') { w = b.w - g.ML - g.MR; hh = b.h - g.MT - g.MB; x = g.ML; y = g.MT; }
+  else if (kind === 'fitm') { const W = b.w - g.ML - g.MR, Hh = b.h - g.MT - g.MB, k = Math.min(W / w, Hh / hh); w *= k; hh *= k; x = g.ML + (W - w) / 2; y = g.MT + (Hh - hh) / 2; }
+  else if (kind === 'cx') x = (b.w - w) / 2;
+  else if (kind === 'cy') y = (b.h - hh) / 2;
+  else if (kind === 'natural') { w = Math.min(img.naturalWidth || w, b.w); hh = w * nat; }
+  Object.assign(img.dataset, { x: r1(x), y: r1(y) });
+  img.style.width = r1(w) + 'px'; img.style.height = r1(hh) + 'px';
+  imgStyle(img);
+  E.changed();
+  requestAnimationFrame(rebuild);
+}
+
+/* ---------- Rotation / flip ---------- */
+export function rotateBy(deg, img = selected()) {
+  if (!img || !E.canEdit()) return;
+  E.hist.before();
+  setRot(img, (+img.dataset.rot || 0) + deg);
+  E.changed(); requestAnimationFrame(rebuild);
+}
+function setRot(img, deg) {
+  let d = ((Math.round(deg * 10) / 10) % 360 + 540) % 360 - 180;
+  if (d === -180) d = 180;
+  if (d) img.dataset.rot = d; else delete img.dataset.rot;
+  imgStyle(img);
+}
+export function flip(axis, img = selected()) {
+  if (!img || !E.canEdit()) return;
+  E.hist.before();
+  const f = img.dataset.flip || '';
+  let hz = f.includes('h'), vt = f.includes('v');
+  if (axis === 'h') hz = !hz; else vt = !vt;
+  const v = (hz ? 'h' : '') + (vt ? 'v' : '');
+  if (v) img.dataset.flip = v; else delete img.dataset.flip;
+  imgStyle(img);
+  E.changed(); requestAnimationFrame(rebuild);
+}
+export function resetRotation(img = selected()) {
+  if (!img || !E.canEdit()) return;
+  E.hist.before(); delete img.dataset.rot; delete img.dataset.flip; imgStyle(img); E.changed(); requestAnimationFrame(rebuild);
+}
+// Scale around the centre (zoom); k relative to the current size.
+export function scaleBy(k, img = selected(), { record = true } = {}) {
+  if (!img || !E.canEdit()) return;
+  if (record) E.hist.before();
+  const w0 = img.offsetWidth, h0 = img.offsetHeight;
+  let w = w0 * k, hh = h0 * k;
+  const fl = isFloat(img), b = fl ? pageBox(+img.dataset.pg || 0) : null;
+  const maxW = fl ? b.w * 3 : contentWidth(img) * 1.5;
+  if (w > maxW) { hh *= maxW / w; w = maxW; }
+  if (w < 12) { hh *= 12 / w; w = 12; }
+  img.style.width = r1(w) + 'px';
+  if (img.style.height || fl) img.style.height = r1(hh) + 'px';
+  if (fl) { img.dataset.x = r1((+img.dataset.x || 0) - (w - w0) / 2); img.dataset.y = r1((+img.dataset.y || 0) - (hh - h0) / 2); imgStyle(img); }
+  if (record) E.changed();
+  position();
+}
+
+/* ---------- Selection, move, resize, rotate ---------- */
 let frame = null, bar = null;
 export const selected = () => E.selImg?.isConnected ? E.selImg : null;
 
@@ -119,88 +327,321 @@ export function select(img) {
   r.selectNode(img);
   const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   if (E.mode === 'view') return;
-  frame = h('div', { class: 'img-frame' }, ['nw', 'ne', 'sw', 'se', 'e', 'w'].map(k => h('i', { dataset: { h: k } })), h('div', { class: 'dim' }));
-  frame.addEventListener('mousedown', startResize);
-  frame.addEventListener('touchstart', startResize, { passive: false });
+  build();
+  addEventListener('keydown', onKey, true);
+}
+function build() {
+  const img = selected(); if (!img) return;
+  const fl = isFloat(img);
+  frame = h('div', { class: 'img-frame' + (fl ? ' fl' : '') }, fl ? h('div', { class: 'mv' }) : null, h('b', { class: 'stem' }),
+    ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w', 'rot'].map(k => h('i', { dataset: { h: k } })), h('div', { class: 'dim' }));
+  frame.addEventListener('mousedown', onFrameDown);
+  frame.addEventListener('touchstart', onFrameDown, { passive: false });
+  frame.addEventListener('dblclick', () => E.imgDouble?.(img));
+  frame.addEventListener('contextmenu', e => { e.preventDefault(); E.imgContext?.(e, img); });
   E.pages.append(frame);
+  const m = modeOf(img);
   bar = h('div', { class: 'float-bar glass-strong' },
-    btn('format_image_left', 'Sebaris dengan teks', () => wrap('')),
-    btn('wrap_text', 'Bungkus teks (kiri)', () => wrap('wrap-l')),
-    btn('format_image_right', 'Bungkus teks (kanan)', () => wrap('wrap-r')),
-    btn('align_horizontal_center', 'Pisahkan teks (tengah)', () => wrap('break')),
+    ...MODES.map(([k, tip, ic]) => btn(ic, tip, () => setMode(k), m === k)),
     h('div', { class: 'tb-sep' }),
-    btn('fit_width', 'Sesuaikan lebar halaman', () => setWidth(contentWidth())),
-    btn('photo_size_select_actual', 'Ukuran asli', () => setWidth(Math.min(img.naturalWidth, contentWidth()))),
-    btn('short_text', 'Teks alternatif', altText),
+    btn('crop', 'Pangkas (crop)', () => E.imgTool?.('crop', img)),
+    btn('rotate_right', 'Putar 90° searah jarum jam', () => rotateBy(90)),
+    btn('photo_size_select_large', 'Ukuran, posisi & rotasi', () => E.imgTool?.('format', img)),
+    btn('auto_fix_high', 'Tingkatkan gambar / scan / fotokopi', () => E.imgTool?.('enhance', img)),
+    btn('ink_eraser', 'Hapus latar belakang', () => E.imgTool?.('bg', img)),
     E.drawEdit && img.dataset.drawing ? btn('draw', 'Edit gambar', () => E.drawEdit(img)) : null,
     E.chartEdit && img.dataset.chart ? btn('bar_chart', 'Edit diagram', () => E.chartEdit(img)) : null,
     img.dataset.sig ? btn('signature', 'Ganti tanda tangan', () => replaceSignature(img)) : null,
     h('div', { class: 'tb-sep' }),
+    btn('more_vert', 'Opsi gambar lainnya', e => { const r = e.currentTarget.getBoundingClientRect(); E.imgContext?.({ clientX: r.left, clientY: r.bottom + 4 }, img); }),
     btn('delete', 'Hapus gambar', removeSelected));
   bar.addEventListener('mousedown', e => e.preventDefault());
   document.body.append(bar);
   position();
 }
-const btn = (ic, tip, fn) => h('button', { class: 'ib sm', 'data-tip': tip, 'aria-label': tip, onclick: fn }, icon(ic));
+function rebuild() {
+  const img = selected();
+  frame?.remove(); bar?.remove(); frame = bar = null;
+  if (img && E.mode !== 'view') build();
+}
+const btn = (ic, tip, fn, on) => h('button', { class: 'ib sm' + (on ? ' on' : ''), 'data-tip': tip, 'aria-label': tip, 'aria-pressed': on ? 'true' : null, onclick: fn }, icon(ic));
 
 export function deselect() {
   E.selImg?.classList.remove('sel');
+  if (E.selImg && !E.selImg.className) E.selImg.removeAttribute('class');
   E.selImg = null;
   frame?.remove(); bar?.remove(); frame = bar = null;
+  removeEventListener('keydown', onKey, true);
 }
 export function position() {
   const img = selected();
   if (!img || !frame) { if (!img) deselect(); return; }
-  const pr = E.pages.getBoundingClientRect(), r = img.getBoundingClientRect(), z = E.zoom;
-  Object.assign(frame.style, { left: (r.left - pr.left) / z + 'px', top: (r.top - pr.top) / z + 'px', width: r.width / z + 'px', height: r.height / z + 'px' });
-  frame.querySelector('.dim').textContent = `${Math.round(r.width / z)} × ${Math.round(r.height / z)} px`;
-  frame.querySelector('.dim').style.display = 'none';
+  const b = boxOf(img), rot = +img.dataset.rot || 0;
+  Object.assign(frame.style, { left: b.left + 'px', top: b.top + 'px', width: b.w + 'px', height: b.h + 'px', rotate: rot ? rot + 'deg' : '' });
+  frame.classList.toggle('small', b.w * E.zoom < 60 || b.h * E.zoom < 60);
+  const dim = frame.querySelector('.dim');
+  dim.textContent = `${(b.w * 2.54 / 96).toFixed(1)} × ${(b.h * 2.54 / 96).toFixed(1)} cm${rot ? ` · ${rot}°` : ''}`;
+  if (!frame._busy) dim.style.display = 'none';
   if (bar) {
-    const b = bar.getBoundingClientRect();
-    let y = r.top - b.height - 10;
+    const r = frame.getBoundingClientRect(), bb = bar.getBoundingClientRect();
+    let y = r.top - bb.height - 40;
     if (y < 140) y = r.bottom + 10;
-    bar.style.left = Math.max(8, Math.min(innerWidth - b.width - 8, r.left + r.width / 2 - b.width / 2)) + 'px';
-    bar.style.top = Math.min(innerHeight - b.height - 8, y) + 'px';
+    if (y > innerHeight - bb.height - 8) y = Math.max(140, Math.min(innerHeight - bb.height - 8, r.top + 10));
+    bar.style.left = Math.max(8, Math.min(innerWidth - bb.width - 8, r.left + r.width / 2 - bb.width / 2)) + 'px';
+    bar.style.top = Math.max(8, y) + 'px';
   }
+}
+const pt = ev => ev.touches ? ev.touches[0] : ev;
+function onFrameDown(e) {
+  const k = e.target.dataset?.h;
+  if (e.button === 2) return;
+  if (k === 'rot') return startRotate(e);
+  if (k) return startResize(e);
+  if (e.target.classList.contains('mv')) startMove(e, selected());
+}
+// Called by the editor on mousedown over a floating image (which may lie under the text).
+export function startMove(e, img) {
+  if (!img || !isFloat(img)) return;
+  e.preventDefault(); e.stopPropagation();
+  if (selected() !== img) select(img);
+  if (!E.canEdit()) return;
+  const p0 = pt(e), z = E.zoom, g = E.geo;
+  const w = img.offsetWidth, hh = img.offsetHeight;
+  const pg0 = +img.dataset.pg || 0, X0 = +img.dataset.x || 0, Y0 = pageBox(pg0).top + (+img.dataset.y || 0);
+  let moved = false;
+  const mv = ev => {
+    const p = pt(ev);
+    const dx = (p.clientX - p0.clientX) / z, dy = (p.clientY - p0.clientY) / z;
+    if (!moved && Math.hypot(dx, dy) * z < 3) return;
+    if (ev.cancelable) ev.preventDefault();
+    if (!moved) { moved = true; E.hist.before(); frame && (frame._busy = true); }
+    let ay = Y0 + dy;
+    const pg = pageAtY(ay + hh / 2), b = pageBox(pg);
+    let x = X0 + dx, y = ay - b.top;
+    if (!ev.altKey) {   // snap to page edges, margins and centre
+      const sx = [[0, 0], [g.ML, 0], [b.w - g.MR, w], [b.w, w], [b.w / 2, w / 2]], sy = [[0, 0], [g.MT, 0], [b.h - g.MB, hh], [b.h, hh], [b.h / 2, hh / 2]];
+      const T = 6 / z;
+      for (const [v, o] of sx) if (Math.abs(x + o - v) < T) { x = v - o; break; }
+      for (const [v, o] of sy) if (Math.abs(y + o - v) < T) { y = v - o; break; }
+    }
+    if (w <= b.w) x = Math.max(0, Math.min(b.w - w, x)); else x = Math.max(b.w - w, Math.min(0, x));
+    if (hh <= b.h) y = Math.max(0, Math.min(b.h - hh, y)); else y = Math.max(b.h - hh, Math.min(0, y));
+    Object.assign(img.dataset, { pg, x: r1(x), y: r1(y) });
+    imgStyle(img);
+    position();
+    const dim = frame?.querySelector('.dim');
+    if (dim) { dim.style.display = ''; dim.textContent = `X ${(x * 2.54 / 96).toFixed(2)} cm · Y ${(y * 2.54 / 96).toFixed(2)} cm · hal. ${pg + 1}`; }
+  };
+  const up = () => {
+    removeEventListener('mousemove', mv); removeEventListener('mouseup', up); removeEventListener('touchmove', mv); removeEventListener('touchend', up);
+    if (frame) { frame._busy = false; frame.querySelector('.dim').style.display = 'none'; }
+    if (moved) { E.changed(); position(); }
+  };
+  addEventListener('mousemove', mv); addEventListener('mouseup', up);
+  addEventListener('touchmove', mv, { passive: false }); addEventListener('touchend', up);
 }
 function startResize(e) {
   const k = e.target.dataset?.h;
   if (!k) return;
   e.preventDefault(); e.stopPropagation();
-  const img = selected();
-  const pt = ev => ev.touches ? ev.touches[0] : ev;
-  const p0 = pt(e), w0 = img.getBoundingClientRect().width / E.zoom;
-  const dir = /w/.test(k) ? -1 : 1;
+  const img = selected(); if (!img) return;
+  const fl = isFloat(img), z = E.zoom;
+  const p0 = pt(e), w0 = img.offsetWidth, h0 = img.offsetHeight;
+  const th = (+img.dataset.rot || 0) * Math.PI / 180, cos = Math.cos(th), sin = Math.sin(th);
+  const sx = k.includes('e') ? 1 : k.includes('w') ? -1 : 0, sy = k.includes('s') ? 1 : k.includes('n') ? -1 : 0;
+  const corner = sx && sy;
+  const pg = +img.dataset.pg || 0, b = fl ? pageBox(pg) : null;
+  const X0 = +img.dataset.x || 0, Y0 = +img.dataset.y || 0;
+  const C = { x: X0 + w0 / 2, y: Y0 + h0 / 2 };
+  const R = (x, y) => ({ x: x * cos - y * sin, y: x * sin + y * cos });
+  const o = R(-sx * w0 / 2, -sy * h0 / 2), O = { x: C.x + o.x, y: C.y + o.y };
+  const explicitH = !!img.style.height;
   E.hist.before();
+  frame._busy = true;
   const dim = frame.querySelector('.dim'); dim.style.display = '';
+  const maxW = fl ? b.w * 3 : contentWidth(img) * 1.5, maxH = fl ? b.h * 3 : 1e5;
   const mv = ev => {
+    if (ev.cancelable) ev.preventDefault();
     const p = pt(ev);
-    const w = Math.max(16, Math.min(contentWidth() * 1.5, w0 + dir * (p.clientX - p0.clientX) / E.zoom));
-    img.style.width = Math.round(w) + 'px';
-    img.style.height = '';
+    const dx = (p.clientX - p0.clientX) / z, dy = (p.clientY - p0.clientY) / z;
+    const lx = dx * cos + dy * sin, ly = -dx * sin + dy * cos;
+    let w = w0 + sx * lx, hh = h0 + sy * ly;
+    if (corner && !ev.shiftKey) { const s = Math.max(12 / Math.min(w0, h0), 1 + (sx * lx / w0 + sy * ly / h0) / 2); w = w0 * s; hh = h0 * s; }
+    if (!sx) w = w0; if (!sy) hh = h0;
+    w = Math.max(12, Math.min(maxW, w)); hh = Math.max(12, Math.min(maxH, hh));
+    img.style.width = r1(w) + 'px';
+    if (fl || explicitH || sy && !sx || (corner && ev.shiftKey)) img.style.height = r1(hh) + 'px';
+    else img.style.height = '';
     img.removeAttribute('width'); img.removeAttribute('height');
+    if (fl) {
+      const q = R(sx * w / 2, sy * hh / 2);   // opposite edge / corner stays where it was
+      img.dataset.x = r1(O.x + q.x - w / 2);
+      img.dataset.y = r1(O.y + q.y - hh / 2);
+      imgStyle(img);
+    }
     position(); dim.style.display = '';
   };
-  const up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); removeEventListener('touchmove', mv); removeEventListener('touchend', up); dim.style.display = 'none'; E.changed(); };
+  const up = () => {
+    removeEventListener('mousemove', mv); removeEventListener('mouseup', up); removeEventListener('touchmove', mv); removeEventListener('touchend', up);
+    frame && (frame._busy = false); dim.style.display = 'none';
+    E.changed();
+  };
   addEventListener('mousemove', mv); addEventListener('mouseup', up);
   addEventListener('touchmove', mv, { passive: false }); addEventListener('touchend', up);
 }
-function wrap(cls) {
+function startRotate(e) {
+  e.preventDefault(); e.stopPropagation();
   const img = selected(); if (!img) return;
+  const r = frame.getBoundingClientRect(), c = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   E.hist.before();
-  img.classList.remove('wrap-l', 'wrap-r', 'break');
-  if (cls) img.classList.add(cls);
+  frame._busy = true;
+  const dim = frame.querySelector('.dim');
+  const mv = ev => {
+    if (ev.cancelable) ev.preventDefault();
+    const p = pt(ev);
+    let a = Math.atan2(p.clientY - c.y, p.clientX - c.x) * 180 / Math.PI + 90;
+    if (ev.shiftKey) a = Math.round(a / 15) * 15;
+    else { const n = Math.round(a / 90) * 90; if (Math.abs(a - n) < 4) a = n; }
+    setRot(img, Math.round(a));
+    position(); dim.style.display = ''; dim.textContent = (+img.dataset.rot || 0) + '°';
+  };
+  const up = () => {
+    removeEventListener('mousemove', mv); removeEventListener('mouseup', up); removeEventListener('touchmove', mv); removeEventListener('touchend', up);
+    frame && (frame._busy = false); dim.style.display = 'none';
+    E.changed(); position();
+  };
+  addEventListener('mousemove', mv); addEventListener('mouseup', up);
+  addEventListener('touchmove', mv, { passive: false }); addEventListener('touchend', up);
+}
+// Ctrl/⌘ + scroll (or trackpad pinch) over the selected image = zoom the image itself.
+let wheelT = 0;
+export function onWheel(e) {
+  const img = selected();
+  if (!img || !(e.ctrlKey || e.metaKey) || !E.canEdit()) return false;
+  e.preventDefault(); e.stopPropagation();
+  if (!wheelT) E.hist.before();
+  clearTimeout(wheelT); wheelT = setTimeout(() => { wheelT = 0; E.changed(); }, 350);
+  scaleBy(Math.exp(-e.deltaY * .01), img, { record: false });
+  return true;
+}
+function onKey(e) {
+  const img = selected();
+  if (!img || e.target.closest?.('input, textarea, select, .dlg, .menu') || E.mode === 'view') return;
+  const fl = isFloat(img);
+  const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (fl && arrows[e.key] && !e.metaKey && !e.ctrlKey) {
+    e.preventDefault(); e.stopPropagation();
+    const [dx, dy] = arrows[e.key], st = e.shiftKey ? 10 : e.altKey ? .5 : 1;
+    if (!onKey.t) E.hist.before();
+    clearTimeout(onKey.t); onKey.t = setTimeout(() => { onKey.t = 0; E.changed(); }, 500);
+    img.dataset.x = r1((+img.dataset.x || 0) + dx * st); img.dataset.y = r1((+img.dataset.y || 0) + dy * st);
+    imgStyle(img); position();
+    return;
+  }
+  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); removeSelected(); return; }
+  if (fl && e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    // typing while a floating image is selected writes in its paragraph instead of replacing the image
+    const r = document.createRange(); r.setStartAfter(img); r.collapse(true);
+    deselect();
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  }
+}
+// Floating image under the pointer (front ones first; a behind-text one only where no text is hit).
+export function hitFloat(e) {
+  const x = e.clientX, y = e.clientY;
+  const list = floats().filter(i => { const r = i.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+  if (!list.length) return null;
+  list.sort((a, b) => (+getComputedStyle(b).zIndex || 0) - (+getComputedStyle(a).zIndex || 0));
+  for (const img of list) {
+    if (img.dataset.wrap === 'front') return img;
+    if (e.altKey || !overText(x, y)) return img;
+  }
+  return null;
+}
+// True when the point is on text (a glyph, just after the end of a line, or the start of an empty line),
+// so a click there places the caret instead of grabbing the picture behind it.
+function overText(x, y) {
+  const t = document.elementFromPoint(x, y);
+  if (t && t !== E.body && !E.body.contains(t)) return true;   // UI, comments, header/footer…
+  if (t?.closest?.('table, .toc, .eq, .chip, hr')) return true;
+  const r = document.caretRangeFromPoint?.(x, y);
+  const n = r?.startContainer;
+  if (!n || !E.body.contains(n)) return false;
+  const inY = b => y >= b.top - 1 && y <= b.bottom + 1;
+  if (n.nodeType === 3) {
+    for (const off of [r.startOffset - 1, r.startOffset]) {
+      if (off < 0 || off >= n.length) continue;
+      const q = document.createRange(); q.setStart(n, off); q.setEnd(n, off + 1);
+      for (const b of q.getClientRects()) {
+        if (!inY(b)) continue;
+        if (x >= b.left - 1 && x <= b.right + 1) return true;
+        if (off === r.startOffset - 1 && x > b.right && x <= b.right + 24) return true;   // just past the end of the line
+      }
+    }
+    return false;
+  }
+  let el = n.childNodes[r.startOffset] || n.childNodes[r.startOffset - 1] || n;
+  while (el?.tagName === 'IMG' && isFloat(el)) el = el.nextElementSibling || n;
+  if (el === n && n.querySelector?.(':scope > br')) el = n.querySelector(':scope > br');
+  const b = el.nodeType === 1 ? el.getBoundingClientRect() : null;
+  if (!b || !b.height) return false;
+  const left = el.tagName === 'BR' || el.tagName === 'IMG' ? b.left : (n.nodeType === 1 ? n.getBoundingClientRect().left : b.left);
+  return inY(b) && x >= left - 8 && x <= left + 24;   // start of an empty line
+}
+// All floating images under a point (for "Pilih gambar di belakang teks").
+export function floatsAt(x, y) {
+  return floats().filter(i => { const r = i.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+}
+
+/* ---------- Edits made by the image tools (crop, background, enhance) ---------- */
+// Replaces the picture, keeping the first version in data-orig so "Kembalikan gambar asli" can undo every edit.
+// box: {sx, sy, sw, sh} = part of the old picture (in its pixels) the new picture covers → keeps the visible scale.
+export function applyEdit(img, dataUrl, nw, nh, box) {
+  if (!img?.isConnected) return;
+  E.hist.before();
+  const w0 = img.offsetWidth, h0 = img.offsetHeight, ow = img.naturalWidth || nw, oh = img.naturalHeight || nh;
+  if (!img.dataset.orig && img.dataset.asset) img.dataset.orig = img.dataset.asset;
+  const id = E.addAsset(dataUrl);
+  img.dataset.asset = id; img.src = E.assetURL(id);
+  if (box && box.w) {
+    img.style.width = r1(box.w) + 'px';
+    if (img.style.height || isFloat(img)) img.style.height = r1(box.h) + 'px';
+    if (isFloat(img)) { img.dataset.x = r1((+img.dataset.x || 0) + box.dx); img.dataset.y = r1((+img.dataset.y || 0) + box.dy); }
+  } else if (box && (box.ow || ow) && (box.oh || oh)) {
+    const kx = w0 / (box.ow || ow), ky = h0 / (box.oh || oh);
+    const w = box.sw * kx, hh = box.sh * ky;
+    img.style.width = r1(w) + 'px';
+    if (img.style.height || isFloat(img)) img.style.height = r1(hh) + 'px';
+    if (isFloat(img)) { img.dataset.x = r1((+img.dataset.x || 0) + box.sx * kx); img.dataset.y = r1((+img.dataset.y || 0) + box.sy * ky); }
+  } else if (img.style.height && nw && nh) {
+    img.style.height = r1(w0 * nh / nw) + 'px';
+  }
+  imgStyle(img);
   E.changed();
-  requestAnimationFrame(position);
+  img.decode?.().catch(() => { }).finally(() => { if (selected() === img) position(); });
+}
+export function restoreOriginal(img = selected()) {
+  if (!img?.dataset.orig || !E.doc.assets[img.dataset.orig]) { toast('Gambar ini belum pernah diedit'); return; }
+  E.hist.before();
+  const id = img.dataset.orig; delete img.dataset.orig;
+  img.dataset.asset = id; img.src = E.assetURL(id);
+  img.decode?.().catch(() => { }).finally(() => {
+    if (img.naturalWidth && (img.style.height || isFloat(img))) img.style.height = r1(img.offsetWidth * img.naturalHeight / img.naturalWidth) + 'px';
+    E.changed(); if (selected() === img) position();
+  });
 }
 function setWidth(w) {
   const img = selected(); if (!img) return;
   E.hist.before();
+  const k = w / img.offsetWidth;
   img.style.width = Math.round(w) + 'px';
+  if (img.style.height) img.style.height = Math.round(img.offsetHeight * k) + 'px';
   E.changed();
   requestAnimationFrame(position);
 }
-async function altText() {
+export const fitWidth = () => { const img = selected(); if (img) setWidth(isFloat(img) ? E.geo.PW - E.geo.ML - E.geo.MR : contentWidth(img)); };
+
+export async function altText() {
   const img = selected(); if (!img) return;
   const t = await ask({ title: 'Teks alternatif', label: 'Deskripsi gambar untuk pembaca layar dan saat gambar gagal dimuat', value: img.alt, ok: 'Simpan' });
   if (t == null) return;
@@ -209,7 +650,9 @@ async function altText() {
 export function removeSelected() {
   const img = selected(); if (!img) return;
   E.hist.before();
+  const par = img.parentNode;
   img.remove();
+  if (par && par !== E.body && /^(P|H[1-6])$/.test(par.tagName) && !par.childNodes.length) par.innerHTML = '<br>';
   deselect();
   E.changed();
 }
@@ -218,7 +661,11 @@ export async function replaceSelected(file) {
   const d = await shrink(await readFile(file), file.type);
   E.hist.before();
   const id = E.addAsset(d);
+  delete img.dataset.orig;
   img.dataset.asset = id; img.src = E.assetURL(id);
-  E.changed();
+  img.decode?.().catch(() => { }).finally(() => {
+    if (img.naturalWidth && (img.style.height || isFloat(img))) img.style.height = r1(img.offsetWidth * img.naturalHeight / img.naturalWidth) + 'px';
+    E.changed(); if (selected() === img) position();
+  });
 }
 export { field };

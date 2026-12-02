@@ -6,7 +6,7 @@ const DROP = new Set(['SCRIPT', 'STYLE', 'META', 'LINK', 'TITLE', 'HEAD', 'NOSCR
 const INLINE_CSS = ['font-weight', 'font-style', 'text-decoration', 'text-decoration-line', 'color', 'background-color', 'font-size', 'font-family', 'vertical-align'];
 const BLOCK_CSS = ['text-align', 'line-height', 'margin-left', 'text-indent', 'list-style-type', 'background-color', 'width', '--sb', '--sa', 'column-count', 'border', 'border-top', 'border-bottom', 'border-left', 'border-right', 'padding', 'padding-left', 'vertical-align'];
 const BLOCKS = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'BLOCKQUOTE', 'PRE', 'TD', 'TH', 'UL', 'OL', 'TABLE', 'DIV', 'COL']);
-const KEEP_CLASS = /^(title|subtitle|checklist|nb|pb|dt|cols|dropcap|toc|biblio|wrap-l|wrap-r|break|fn|eq|chip|date|fld|bm|cite|st-[\w-]+)$/;
+const KEEP_CLASS = /^(title|subtitle|checklist|nb|pb|dt|cols|dropcap|toc|biblio|wrap-l|wrap-r|break|sb|fn|eq|chip|date|fld|bm|cite|st-[\w-]+)$/;
 
 export function sanitize(html, { keepClasses = false, keepDataUrls = true, keepReview = false } = {}) {
   html = String(html).replace(/<!--\[if[\s\S]*?<!\[endif\]-->/g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<\/?o:p>/g, '');
@@ -39,7 +39,7 @@ function clean(node, keepClasses, keepDataUrls, keepReview) {
     const style = c.getAttribute('style') || '';
     const cls = c.getAttribute('class') || '';
     const keep = {};
-    for (const a of ['href', 'src', 'alt', 'colspan', 'rowspan', 'start', 'width', 'data-checked', 'data-tex', 'data-fn', 'data-f', 'data-asset', 'data-kind', 'data-date', 'data-c', 'data-s', 'data-a', 'data-t', 'data-src', 'data-drawing', 'data-chart', 'data-sig', 'id', 'contenteditable']) {
+    for (const a of ['href', 'src', 'alt', 'colspan', 'rowspan', 'start', 'width', 'data-checked', 'data-tex', 'data-fn', 'data-f', 'data-asset', 'data-kind', 'data-date', 'data-c', 'data-s', 'data-a', 'data-t', 'data-src', 'data-drawing', 'data-chart', 'data-sig', 'data-wrap', 'data-pg', 'data-x', 'data-y', 'data-z', 'data-rot', 'data-flip', 'data-orig', 'data-o', 'id', 'contenteditable']) {
       if (c.hasAttribute(a)) keep[a] = c.getAttribute(a);
     }
     for (const a of [...c.attributes]) c.removeAttribute(a.name);

@@ -148,8 +148,13 @@ def('borders', { label: 'Border & bayangan…', icon: 'border_style', run: () =>
 def('styles', { label: 'Ubah gaya paragraf…', icon: 'style', run: () => D.stylesDialog(F.currentStyle() === 'quote' || F.currentStyle() === 'code' ? 'normal' : F.currentStyle()) });
 def('styles-default', { label: 'Simpan sebagai gaya default saya', icon: 'bookmark_added', run: () => D.saveStylesAsDefault() });
 def('styles-reset', { label: 'Setel ulang gaya', icon: 'restart_alt', run: () => { E.hist.before(); E.doc.styles = {}; E.applyDocStyles(); E.changed(); toast('Gaya dikembalikan ke bawaan'); }, enabled: editing });
-def('orient-portrait', { label: 'Potret', icon: 'crop_portrait', checked: () => E.doc.page.orient !== 'landscape', run: () => { E.hist.before(); E.doc.page.orient = 'portrait'; E.changed(); }, enabled: editing });
-def('orient-landscape', { label: 'Lanskap', icon: 'crop_landscape', checked: () => E.doc.page.orient === 'landscape', run: () => { E.hist.before(); E.doc.page.orient = 'landscape'; E.changed(); }, enabled: editing });
+const hasSections = () => !!E.body?.querySelector('hr.sb');
+def('orient-portrait', { label: 'Potret (tegak)', icon: 'crop_portrait', desc: 'Bagian ini', checked: () => N.sectionOrient() !== 'landscape', run: () => N.setSectionOrient('portrait'), enabled: editing });
+def('orient-landscape', { label: 'Lanskap (mendatar)', icon: 'crop_landscape', desc: 'Bagian ini', checked: () => N.sectionOrient() === 'landscape', run: () => N.setSectionOrient('landscape'), enabled: editing });
+def('orient-all-p', { label: 'Seluruh dokumen potret', icon: 'crop_portrait', run: () => N.setSectionOrient('portrait', true), enabled: () => editing() && hasSections() });
+def('orient-all-l', { label: 'Seluruh dokumen lanskap', icon: 'crop_landscape', run: () => N.setSectionOrient('landscape', true), enabled: () => editing() && hasSections() });
+def('sectbreak-l', { label: 'Bagian baru: halaman berikutnya lanskap', icon: 'crop_landscape', desc: 'Pemisah bagian (halaman berikutnya mendatar)', run: () => N.sectionBreak('landscape'), enabled: editing });
+def('sectbreak-p', { label: 'Bagian baru: halaman berikutnya potret', icon: 'crop_portrait', desc: 'Pemisah bagian (halaman berikutnya tegak)', run: () => N.sectionBreak('portrait'), enabled: editing });
 
 /* ---- Tables ---- */
 const tb = (id, label, ic, fn) => def(id, { label, icon: ic, run: fn, enabled: () => editing() && inTable() });
@@ -268,7 +273,7 @@ export const MENUS = [
     'chars', 'equation', '-',
     sub('Smart chip', 'alternate_email', ['datechip']), 'datetime', '-',
     'footnote', sub('Header & footer', 'call_to_action', ['header', 'footer']), sub('Nomor halaman', 'tag', [{ label: 'Di footer, kanan', icon: 'vertical_align_bottom', run: () => quickNumbers('footer') }, { label: 'Di header, kanan', icon: 'vertical_align_top', run: () => quickNumbers('header') }, '-', 'pagenumbers']),
-    sub('Pemisah', 'insert_page_break', ['pagebreak']), '-',
+    sub('Pemisah', 'insert_page_break', ['pagebreak', '-', 'sectbreak-l', 'sectbreak-p']), '-',
     'link', 'comment', 'bookmark', sub('Daftar isi', 'toc', ['toc-num', 'toc-link']), '-', 'watermark') },
   { id: 'format', label: 'Format', items: () => I_(
     sub('Teks', 'format_bold', ['bold', 'italic', 'underline', 'strike', 'superscript', 'subscript', '-', 'sizeup', 'sizedown', '-', { label: 'Kapitalisasi', icon: 'match_case', sub: () => I_('case-lower', 'case-upper', 'case-title', 'case-sentence') }]),
@@ -278,16 +283,16 @@ export const MENUS = [
     sub('Kolom', 'view_column', ['cols-1', 'cols-2', 'cols-3']),
     { label: 'Butir & penomoran', icon: 'format_list_bulleted', sub: () => [{ label: 'Daftar berbutir', icon: 'format_list_bulleted', sub: bulletStyles }, { label: 'Daftar bernomor', icon: 'format_list_numbered', sub: numberStyles }, item('checklist')] },
     '-',
-    sub('Header & footer', 'call_to_action', ['header', 'footer']), 'pagenumbers', sub('Orientasi halaman', 'screen_rotation', ['orient-portrait', 'orient-landscape']), '-',
+    sub('Header & footer', 'call_to_action', ['header', 'footer']), 'pagenumbers', sub('Orientasi halaman', 'screen_rotation', ['orient-portrait', 'orient-landscape', '-', 'orient-all-p', 'orient-all-l']), '-',
     { label: 'Tabel', icon: 'table', sub: tableItems },
     'borders', 'dropcap', '-',
     'paintformat', 'clearfmt') },
   { id: 'layout', label: 'Tata letak', items: () => I_(
     sub('Margin', 'margin', [...MARGINS.map(([k]) => 'mg-' + k), '-', 'mg-custom']),
-    sub('Orientasi', 'screen_rotation', ['orient-portrait', 'orient-landscape']),
+    sub('Orientasi', 'screen_rotation', ['orient-portrait', 'orient-landscape', '-', 'orient-all-p', 'orient-all-l', '-', 'sectbreak-l', 'sectbreak-p']),
     sub('Ukuran kertas', 'description', [...Object.keys(PAPER).map(k => 'ps-' + k), '-', { label: 'Ukuran & warna lainnya…', icon: 'tune', run: () => D.pageSetup() }]),
     sub('Kolom', 'view_column', ['cols-1', 'cols-2', 'cols-3']),
-    sub('Pemisah', 'insert_page_break', ['pagebreak']), '-',
+    sub('Pemisah', 'insert_page_break', ['pagebreak', '-', 'sectbreak-l', 'sectbreak-p']), '-',
     sub('Header & footer', 'call_to_action', ['header', 'footer']), 'pagenumbers', 'watermark', '-',
     'pageless', 'ruler', '-',
     'pagesetup') },

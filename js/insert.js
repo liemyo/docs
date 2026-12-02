@@ -5,6 +5,27 @@ import { insertImage } from './images.js';
 
 /* ---------------- Simple blocks ---------------- */
 export function pageBreak() { if (E.canEdit()) E.insertHTML('<hr class="pb"><p><br></p>'); }
+// Section break (next page): the pages after it use orientation o until the next section break.
+export function sectionBreak(o) { if (E.canEdit()) E.insertHTML(`<hr class="pb sb" data-o="${o === 'landscape' ? 'landscape' : 'portrait'}"><p><br></p>`); }
+// The section break that starts the caret's section (null = first section, which follows the page setup).
+export function sectionHr() {
+  const r = E.range();
+  let n = r?.startContainer;
+  if (!n || !E.body.contains(n)) return null;
+  while (n && n.parentNode !== E.body) n = n.parentNode;
+  for (let el = n; el; el = el.previousElementSibling) if (el.tagName === 'HR' && el.classList.contains('sb') && el !== n) return el;
+  return null;
+}
+export const sectionOrient = () => { const sb = sectionHr(); return sb ? (sb.dataset.o === 'landscape' ? 'landscape' : 'portrait') : (E.doc.page.orient === 'landscape' ? 'landscape' : 'portrait'); };
+export function setSectionOrient(o, all = false) {
+  if (!E.canEdit()) return;
+  E.restoreSel();
+  const sb = all ? null : sectionHr();
+  E.hist.before();
+  if (sb) sb.dataset.o = o;
+  else { E.doc.page.orient = o; if (all) E.body.querySelectorAll('hr.sb').forEach(h => { h.dataset.o = o; }); }
+  E.changed();
+}
 export function hRule() { if (E.canEdit()) E.insertHTML('<hr><p><br></p>'); }
 
 /* ---------------- Table of contents ---------------- */
