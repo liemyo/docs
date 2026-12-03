@@ -809,6 +809,7 @@ function onGlobalKey(e) {
     if (Img.selected()) { Img.deselect(); return; }
     if (E.previewing) { P.exitPreview(); return; }
   }
+  if (e.shiftKey && (e.metaKey || e.ctrlKey) && !e.altKey && (e.code === 'KeyR' || /^r$/i.test(e.key))) return;   // ⌘⇧R = muat ulang paksa browser
   const k = keyOf(e);
   const id = KBD.get(k);
   if (!id) return;

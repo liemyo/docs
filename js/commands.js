@@ -129,7 +129,7 @@ for (const k of ['normal', 'title', 'subtitle', 'h1', 'h2', 'h3', 'h4', 'h5', 'h
   const kb = { normal: 'Mod+Alt+0', h1: 'Mod+Alt+1', h2: 'Mod+Alt+2', h3: 'Mod+Alt+3', h4: 'Mod+Alt+4', h5: 'Mod+Alt+5', h6: 'Mod+Alt+6' }[k];
   def('st-' + k, { label: STYLE_NAMES[k], kbd: kb, run: () => F.setStyle(k), checked: () => F.currentStyle() === k, enabled: editing });
 }
-for (const [k, l, ic, kb] of [['left', 'Rata kiri', 'format_align_left', 'Mod+Shift+L'], ['center', 'Rata tengah', 'format_align_center', 'Mod+Shift+E'], ['right', 'Rata kanan', 'format_align_right', 'Mod+Shift+R'], ['justify', 'Rata kiri-kanan', 'format_align_justify', 'Mod+Shift+J']]) {
+for (const [k, l, ic, kb] of [['left', 'Rata kiri', 'format_align_left', 'Mod+Shift+L'], ['center', 'Rata tengah', 'format_align_center', 'Mod+Shift+E'], ['right', 'Rata kanan', 'format_align_right', null], ['justify', 'Rata kiri-kanan', 'format_align_justify', 'Mod+Shift+J']]) {
   def('align-' + k, { label: l, icon: ic, kbd: kb, run: () => F.align(k), checked: () => F.currentAlign() === k, enabled: editing });
 }
 def('indent', { label: 'Tambah indentasi', icon: 'format_indent_increase', kbd: 'Mod+]', run: () => F.indent(1), enabled: editing });
