@@ -5,7 +5,7 @@ import { PAPER, MARGINS, marginPreset, STYLE_KEYS, STYLE_NAMES, DEFAULT_STYLES, 
 import { FONTS, ensureFont } from './fonts.js';
 import { Theme, ACCENTS } from './theme.js';
 import { selBlocks, setIndentPx, setLineHeight, setSpace, setBlockBorder } from './format.js';
-import { shrink } from './images.js';
+import { shrink, shrinkFile } from './images.js';
 import { watermark, wmAngle, WM_FONTS } from './paginate.js';
 
 const colorButton = (label, value, onChange, reset) => {
@@ -289,7 +289,7 @@ export async function watermarkDialog() {
     h('div', { class: 'grid2 wm-colrow' }, colBtn, bold), swatches,
     h('div', { class: 'wm-h' }, 'Gaya stempel'), styleGrid, ink);
   const imgPane = h('div', { class: 'wm-col' },
-    h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn btn-tonal', onclick: async () => { const [f] = await pickFile('image/*'); if (!f) return; W.asset = E.addAsset(await shrink(await readFile(f), f.type)); imgName.textContent = f.name; paint(); } }, icon('upload'), 'Pilih gambar'), imgName),
+    h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn btn-tonal', onclick: async () => { const [f] = await pickFile('image/*'); if (!f) return; W.asset = E.addAsset(await shrinkFile(f)); imgName.textContent = f.name; paint(); } }, icon('upload'), 'Pilih gambar'), imgName),
     field('Lebar (% halaman)', scale), toggle('Efek tinta stempel', !!W.ink, v => { W.ink = v; paint(); }));
   const seg = segmented([['text', 'Teks', 'title'], ['image', 'Gambar', 'image']], W.type, v => { W.type = v; textPane.hidden = v !== 'text'; imgPane.hidden = v !== 'image'; paint(); });
   const posF = field('Posisi', pos), gapF = h('div', { class: 'fx' }, h('span', { class: 'fx-l' }, 'Jarak antar teks ', gapL), gap);

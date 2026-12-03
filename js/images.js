@@ -20,6 +20,36 @@ export async function shrink(dataUrl, type = '') {
   const out = c.toDataURL(png ? 'image/png' : 'image/jpeg', .9);
   return png && out.length > 3e6 ? c.toDataURL('image/jpeg', .9) : out;
 }
+// A picture file of any size: big files are never read whole into a data URL (a 100 MB photo would freeze the page and
+// could not be stored or synced); the browser decodes it from the file itself and only the page-sized copy is kept.
+export async function shrinkFile(f) {
+  const type = f.type || '';
+  if (f.size < 2.5e6 || (/svg/.test(type) && f.size < 15e6) || (/gif/.test(type) && f.size < 10e6)) return shrink(await readFile(f), type);
+  let src = null, bmp = null;
+  try {
+    let w = 0, hh = 0, draw;
+    try {
+      src = URL.createObjectURL(f);
+      const img = await loadImg(src);
+      w = img.naturalWidth; hh = img.naturalHeight; draw = (x, cw, ch) => x.drawImage(img, 0, 0, cw, ch);
+    } catch {
+      bmp = await createImageBitmap(f);
+      w = bmp.width; hh = bmp.height; draw = (x, cw, ch) => x.drawImage(bmp, 0, 0, cw, ch);
+    }
+    if (!w || !hh) throw new Error('size');
+    const k = Math.min(1, MAX_SIDE / Math.max(w, hh));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(hh * k));
+    const x = c.getContext('2d');
+    draw(x, c.width, c.height);
+    const png = /png|webp|svg|gif/.test(type);
+    const out = png ? c.toDataURL('image/png') : '';
+    return out && out.length <= 3e6 ? out : c.toDataURL('image/jpeg', .9);
+  } finally {
+    if (src) URL.revokeObjectURL(src);
+    bmp?.close?.();
+  }
+}
 export function loadImg(src) {
   return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
 }
@@ -75,9 +105,9 @@ const r1 = v => Math.round(v * 10) / 10;
 export async function insertFiles(files) {
   for (const f of files) {
     if (!f.type.startsWith('image/')) continue;
-    if (f.size > 25e6) { toast(`${f.name} terlalu besar (maks. 25 MB)`); continue; }
-    const d = await readFile(f);
-    await insertImage(await shrink(d, f.type), { alt: f.name.replace(/\.[^.]+$/, '') });
+    let d;
+    try { d = await shrinkFile(f); } catch { toast(`${f.name} tidak dapat dibaca sebagai gambar`); continue; }
+    await insertImage(d, { alt: f.name.replace(/\.[^.]+$/, '') });
   }
 }
 export async function insertByUrl() {
@@ -89,8 +119,7 @@ export async function insertByUrl() {
     if (!r.ok) throw 0;
     const b = await r.blob();
     if (!b.type.startsWith('image/')) throw 0;
-    const d = await readFile(b);
-    await insertImage(await shrink(d, b.type));
+    await insertImage(await shrinkFile(b));
   } catch {
     await insertImage(u, { remote: true });
   }
@@ -1150,7 +1179,8 @@ export function removeSelected() {
 }
 export async function replaceSelected(file) {
   const img = selected(); if (!img || !file) return;
-  const d = await shrink(await readFile(file), file.type);
+  let d;
+  try { d = await shrinkFile(file); } catch { toast('Berkas tidak dapat dibaca sebagai gambar'); return; }
   E.hist.before();
   const id = E.addAsset(d);
   delete img.dataset.orig;
