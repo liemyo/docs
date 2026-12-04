@@ -3,6 +3,9 @@
 const KEY = 'adocs.ui';
 const DEF = { mode: 'system', accent: 'blue', glass: 'liquid', bg: 'aurora', paperDark: false };
 const mq = matchMedia('(prefers-color-scheme: dark)');
+// While the print dialog is open Chrome reports prefers-color-scheme: light, so "Ikuti sistem" flipped the whole
+// editor to the light theme. Keep the system value seen on screen and ignore changes until printing is over.
+let sysDark = mq.matches, printing = false, endT = 0;
 
 export const ACCENTS = [
   ['blue', 'Biru', '#1a73e8'], ['indigo', 'Nila', '#4f46e5'], ['violet', 'Ungu', '#7c3aed'], ['pink', 'Merah muda', '#d6336c'],
@@ -11,7 +14,7 @@ export const ACCENTS = [
 
 export const Theme = {
   p: (() => { try { return { ...DEF, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return { ...DEF }; } })(),
-  get dark() { return this.p.mode === 'dark' || (this.p.mode === 'system' && mq.matches); },
+  get dark() { return this.p.mode === 'dark' || (this.p.mode === 'system' && sysDark); },
   set(patch) {
     Object.assign(this.p, patch);
     try { localStorage.setItem(KEY, JSON.stringify(this.p)); } catch {}
@@ -28,7 +31,12 @@ export const Theme = {
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', this.dark ? '#0c0f14' : '#eef2f7');
   },
 };
-mq.addEventListener?.('change', () => Theme.apply());
+mq.addEventListener?.('change', () => { if (printing) return; sysDark = mq.matches; Theme.apply(); });
+addEventListener('beforeprint', () => { printing = true; clearTimeout(endT); });
+addEventListener('afterprint', () => {
+  clearTimeout(endT);
+  endT = setTimeout(() => { printing = false; if (sysDark !== mq.matches) { sysDark = mq.matches; Theme.apply(); } }, 600);
+});
 
 // Liquid-glass refraction: a displacement map that bends the backdrop near the panel edges.
 export function installRefraction() {

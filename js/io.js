@@ -136,24 +136,31 @@ export function prepPrint() {
   pageStyle?.remove(); printBox?.remove();
   const ps = g.pages?.length ? g.pages : [{ top: 0, w: g.PW, h: g.PH, o: 'portrait' }];
   const mixed = ps.some(p => p.w !== ps[0].w || p.h !== ps[0].h);
+  // Every sheet is printed as its own clipped box of exactly one paper size. Letting Chrome split the long page
+  // stack by itself cut the "push to next page" margins at each break, so text, sheets and watermarks drifted apart
+  // and the watermarks of neighbouring pages piled up on one sheet.
   if (!mixed) pageStyle = h('style', null, `@page{size:${ps[0].w}px ${ps[0].h}px;margin:0}`);
   else {
-    // Pages of different orientation: print one clipped copy of the page stack per sheet, each on a named @page.
     const [pw, ph] = g.dims.portrait, [lw, lh] = g.dims.landscape;
     pageStyle = h('style', null, `@page{margin:0}@page pgP{size:${pw}px ${ph}px;margin:0}@page pgL{size:${lw}px ${lh}px;margin:0}`);
-    printBox = h('div', { class: 'print-pages' });
-    const H = E.pages.style.height;
-    for (const p of ps) {
-      const inner = h('div', { class: 'pp-in', style: { top: -p.top + 'px', left: -(p.x || 0) + 'px', width: g.PW + 'px', height: H } });
-      const body = E.body.cloneNode(true);
-      body.removeAttribute('contenteditable');
-      body.querySelectorAll('.sel').forEach(x => x.classList.remove('sel'));
-      inner.append(E.bg.cloneNode(true), body, E.fg.cloneNode(true));
-      printBox.append(h('div', { class: 'pp ' + (p.o === 'landscape' ? 'pgL' : 'pgP'), style: { width: p.w + 'px', height: p.h + 'px' } }, inner));
-    }
-    document.body.append(printBox);
-    document.documentElement.classList.add('print-mixed');
   }
+  printBox = h('div', { class: 'print-pages' });
+  const H = E.pages.style.height;
+  const src = E.body.cloneNode(true);
+  src.removeAttribute('contenteditable');
+  src.querySelectorAll('.sel').forEach(x => x.classList.remove('sel'));
+  ps.forEach((p, i) => {
+    const inner = h('div', { class: 'pp-in', style: { top: -p.top + 'px', left: -(p.x || 0) + 'px', width: g.PW + 'px', height: H } });
+    const bg = E.bg.cloneNode(true), fg = E.fg.cloneNode(true);
+    // Only this page's sheet and header/footer/watermark layer: nothing of a neighbour can show through.
+    [...bg.children].filter(c => c.classList.contains('sheet')).forEach((c, k) => { if (k !== i) c.remove(); });
+    [...fg.children].forEach(c => { if (c.dataset.p != null && +c.dataset.p !== i) c.remove(); });
+    fg.querySelectorAll('[contenteditable]').forEach(x => x.removeAttribute('contenteditable'));
+    inner.append(bg, src.cloneNode(true), fg);
+    printBox.append(h('div', { class: 'pp' + (mixed ? (p.o === 'landscape' ? ' pgL' : ' pgP') : ''), style: { width: p.w + 'px', height: p.h + 'px' } }, inner));
+  });
+  document.body.append(printBox);
+  document.documentElement.classList.add('print-mixed');
   document.head.append(pageStyle);
   E.layout();
 }

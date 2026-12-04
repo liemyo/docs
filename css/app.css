@@ -674,7 +674,9 @@ body.img-dragging, body.img-dragging * { cursor: grabbing !important; user-selec
 @media print {
   html.print-mixed .print-pages { display: block; }
   html.print-mixed body > :not(.print-pages) { display: none !important; }
-  .print-pages .pp { position: relative; overflow: hidden; break-after: page; break-inside: avoid; }
+  /* One sheet = one self-contained box (contain: strict), so Chrome never splits the tall page stack inside it
+     and a rotated watermark is painted exactly as on screen. */
+  .print-pages .pp { position: relative; overflow: hidden; break-after: page; break-inside: avoid; contain: strict; }
   .print-pages .pp:last-child { break-after: auto; }
   .print-pages .pp.pgP { page: pgP; }
   .print-pages .pp.pgL { page: pgL; }
