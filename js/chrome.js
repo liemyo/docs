@@ -146,8 +146,8 @@ export function buildEditor() {
   ui.vPrint = noFocus(h('button', { class: 'ib hide-sm', 'data-tip': 'Tata letak cetak', onclick: () => E.togglePageless(false) }, icon('description')));
   ui.vWeb = noFocus(h('button', { class: 'ib hide-sm', 'data-tip': 'Tanpa halaman', onclick: () => E.togglePageless(true) }, icon('web')));
   // Page view (bottom right): 1 page | 2 pages side by side | many pages per row
-  ui.vOne = noFocus(h('button', { class: 'ib', 'data-tip': 'Satu halaman', 'aria-label': 'Satu halaman', onclick: () => run('cols-1') }, icon('crop_portrait')));
-  ui.vTwo = noFocus(h('button', { class: 'ib', 'data-tip': 'Dua halaman berdampingan (kiri & kanan)', 'aria-label': 'Dua halaman berdampingan', onclick: () => run('cols-2') }, icon('auto_stories')));
+  ui.vOne = noFocus(h('button', { class: 'ib', 'data-tip': 'Satu halaman', 'aria-label': 'Satu halaman', onclick: () => run('pv-1') }, icon('crop_portrait')));
+  ui.vTwo = noFocus(h('button', { class: 'ib', 'data-tip': 'Dua halaman berdampingan (kiri & kanan)', 'aria-label': 'Dua halaman berdampingan', onclick: () => run('pv-2') }, icon('auto_stories')));
   ui.vMany = noFocus(h('button', { class: 'ib', 'data-tip': 'Banyak halaman sekaligus', 'aria-label': 'Banyak halaman' }, icon('grid_view')));
   ui.vMany.onclick = () => toggleMenu(ui.vMany, () => [{ head: 'Halaman per baris' }, ...[3, 4, 5, 6, 8, 10, 12].map(n => ({ label: n + ' halaman', checked: () => E.cols === n, run: () => E.setCols(n) })), { sep: true }, { label: 'Kembali ke satu halaman', icon: 'crop_portrait', run: () => E.setCols(1), enabled: () => E.cols > 1 }], { side: 'above', align: 'right' });
   ui.zSlider = h('input', { type: 'range', class: 'zslider', min: 10, max: 200, step: 5, 'aria-label': 'Zoom' });
