@@ -145,11 +145,16 @@ export function buildEditor() {
   ui.vRead = noFocus(h('button', { class: 'ib hide-sm', 'data-tip': 'Mode baca', onclick: () => E.toggleRead() }, icon('chrome_reader_mode')));
   ui.vPrint = noFocus(h('button', { class: 'ib hide-sm', 'data-tip': 'Tata letak cetak', onclick: () => E.togglePageless(false) }, icon('description')));
   ui.vWeb = noFocus(h('button', { class: 'ib hide-sm', 'data-tip': 'Tanpa halaman', onclick: () => E.togglePageless(true) }, icon('web')));
-  ui.zSlider = h('input', { type: 'range', class: 'zslider', min: 30, max: 200, step: 5, 'aria-label': 'Zoom' });
+  // Page view (bottom right): 1 page | 2 pages side by side | many pages per row
+  ui.vOne = noFocus(h('button', { class: 'ib', 'data-tip': 'Satu halaman', 'aria-label': 'Satu halaman', onclick: () => run('cols-1') }, icon('crop_portrait')));
+  ui.vTwo = noFocus(h('button', { class: 'ib', 'data-tip': 'Dua halaman berdampingan (kiri & kanan)', 'aria-label': 'Dua halaman berdampingan', onclick: () => run('cols-2') }, icon('auto_stories')));
+  ui.vMany = noFocus(h('button', { class: 'ib', 'data-tip': 'Banyak halaman sekaligus', 'aria-label': 'Banyak halaman' }, icon('grid_view')));
+  ui.vMany.onclick = () => toggleMenu(ui.vMany, () => [{ head: 'Halaman per baris' }, ...[3, 4, 5, 6, 8, 10, 12].map(n => ({ label: n + ' halaman', checked: () => E.cols === n, run: () => E.setCols(n) })), { sep: true }, { label: 'Kembali ke satu halaman', icon: 'crop_portrait', run: () => E.setCols(1), enabled: () => E.cols > 1 }], { side: 'above', align: 'right' });
+  ui.zSlider = h('input', { type: 'range', class: 'zslider', min: 10, max: 200, step: 5, 'aria-label': 'Zoom' });
   ui.zSlider.addEventListener('input', () => E.setZoom(ui.zSlider.value / 100));
   ui.zLabel = h('button', { class: 'st', 'data-tip': 'Zoom' });
   ui.zLabel.onclick = () => toggleMenu(ui.zLabel, zoomItems, { side: 'above', align: 'right' });
-  ui.status = h('footer', { class: 'status glass refract' }, ui.stPage, h('div', { class: 'tb-sep hide-sm' }), ui.stWords, h('div', { class: 'tb-sep hide-sm' }), ui.stLang, h('div', { class: 'tb-sep hide-sm' }), ui.vRead, ui.vPrint, ui.vWeb, h('div', { class: 'tb-sep hide-sm' }),
+  ui.status = h('footer', { class: 'status glass refract' }, ui.stPage, h('div', { class: 'tb-sep hide-sm' }), ui.stWords, h('div', { class: 'tb-sep hide-sm' }), ui.stLang, h('div', { class: 'tb-sep hide-sm' }), ui.vRead, ui.vPrint, ui.vWeb, h('div', { class: 'tb-sep hide-sm' }), ui.vOne, ui.vTwo, ui.vMany, h('div', { class: 'tb-sep' }),
     noFocus(h('button', { class: 'ib hide-sm', 'aria-label': 'Perkecil', onclick: () => run('zoomout') }, icon('remove'))), ui.zSlider, noFocus(h('button', { class: 'ib hide-sm', 'aria-label': 'Perbesar', onclick: () => run('zoomin') }, icon('add'))), ui.zLabel);
   ui.wc = h('div', { class: 'wc-chip glass', hidden: true, onclick: () => run('wordcount') });
   ui.focusExit = h('button', { class: 'btn btn-tonal focus-exit glass', onclick: () => E.toggleFocus(false) }, icon('close_fullscreen'), 'Keluar mode fokus');
@@ -223,6 +228,10 @@ export function updateStatus() {
   ui.vPrint.classList.toggle('on', !E.doc.page.pageless && !E.root.classList.contains('reading'));
   ui.vWeb.classList.toggle('on', !!E.doc.page.pageless);
   ui.vRead.classList.toggle('on', E.root.classList.contains('reading'));
+  const cols = E.doc.page.pageless ? 0 : E.cols || 1;
+  ui.vOne.classList.toggle('on', cols === 1); ui.vTwo.classList.toggle('on', cols === 2); ui.vMany.classList.toggle('on', cols > 2);
+  for (const b of [ui.vOne, ui.vTwo, ui.vMany]) b.disabled = !cols;
+  ui.vMany.dataset.tip = cols > 2 ? `${cols} halaman per baris` : 'Banyak halaman sekaligus';
   ui.wc.hidden = !Prefs.wordCount;
   if (Prefs.wordCount) ui.wc.textContent = sw ? `${fmtNum(sw)} dari ${fmtNum(c.words)} kata` : `${fmtNum(c.words)} kata`;
 }

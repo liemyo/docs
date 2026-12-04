@@ -85,7 +85,13 @@ def('darkpaper', { label: 'Halaman gelap (mode malam)', icon: 'dark_mode', check
 for (const z of [50, 75, 90, 100, 125, 150, 200]) def('zoom-' + z, { label: z + '%', checked: () => !E.zoomFit && Math.round(E.zoom * 100) === z, run: () => E.setZoom(z / 100) });
 def('zoom-fit', { label: 'Sesuaikan lebar', checked: () => E.zoomFit, run: () => E.setZoom('fit') });
 def('zoomin', { label: 'Perbesar', icon: 'zoom_in', kbd: 'Mod+Alt+=', run: () => E.setZoom(Math.min(3, Math.round((E.zoom + .1) * 10) / 10)) });
-def('zoomout', { label: 'Perkecil', icon: 'zoom_out', kbd: 'Mod+Alt+-', run: () => E.setZoom(Math.max(.3, Math.round((E.zoom - .1) * 10) / 10)) });
+def('zoomout', { label: 'Perkecil', icon: 'zoom_out', kbd: 'Mod+Alt+-', run: () => E.setZoom(Math.max(E.minZoom?.() ?? .3, Math.round((E.zoom - .1) * 10) / 10)) });
+// Page view: one page per row, two pages side by side (left | right), or many pages per row — all still editable.
+const noPages = () => !!E.doc?.page?.pageless;
+def('cols-1', { label: 'Satu halaman', icon: 'crop_portrait', desc: 'Halaman tersusun ke bawah', checked: () => (E.cols || 1) === 1, enabled: () => !noPages(), run: () => E.setCols(1) });
+def('cols-2', { label: 'Dua halaman (kiri & kanan)', icon: 'auto_stories', desc: 'Halaman berdampingan seperti buku terbuka', checked: () => E.cols === 2, enabled: () => !noPages(), run: () => E.setCols(E.cols === 2 ? 1 : 2) });
+for (const n of [3, 4, 5, 6, 8, 10, 12]) def('cols-' + n, { label: n + ' halaman per baris', checked: () => E.cols === n, enabled: () => !noPages(), run: () => E.setCols(n) });
+def('cols-many', { label: 'Banyak halaman', icon: 'grid_view', desc: 'Lihat banyak halaman sekaligus, gulir ke bawah', checked: () => E.cols > 2, enabled: () => !noPages(), run: () => E.setCols(E.cols > 2 ? 1 : (E.lastMany || 4)) });
 
 /* ---- Insert ---- */
 def('img-upload', { label: 'Unggah dari komputer', icon: 'upload', run: async () => { const f = await pickFile('image/*', true); E.restoreSel(); I.insertFiles(f); }, enabled: editing });
@@ -263,7 +269,7 @@ export const MENUS = [
     sub('Keamanan', 'lock', ['lock-set', 'lock-now', 'lock-off']), '-',
     'pagesetup', 'print') },
   { id: 'edit', label: 'Edit', items: () => I_('undo', 'redo', '-', 'cut', 'copy', 'paste', 'pasteplain', '-', 'selectall', 'delete', '-', 'replace') },
-  { id: 'view', label: 'Tampilan', items: () => I_(sub('Mode', 'edit', ['mode-edit', 'mode-suggest', 'mode-view']), '-', 'pageless', 'ruler', 'pages', 'outline', 'np', '-', sub('Zoom', 'zoom_in', ['zoom-fit', '-', 'zoom-50', 'zoom-75', 'zoom-90', 'zoom-100', 'zoom-125', 'zoom-150', 'zoom-200', '-', 'zoomin', 'zoomout']), '-', 'focus', 'fullscreen', 'compact', '-', 'theme', 'darkpaper') },
+  { id: 'view', label: 'Tampilan', items: () => I_(sub('Mode', 'edit', ['mode-edit', 'mode-suggest', 'mode-view']), '-', 'pageless', 'ruler', 'pages', 'outline', 'np', '-', sub('Tampilan halaman', 'auto_stories', ['cols-1', 'cols-2', '-', 'cols-3', 'cols-4', 'cols-5', 'cols-6', 'cols-8', 'cols-10', 'cols-12']), sub('Zoom', 'zoom_in', ['zoom-fit', '-', 'zoom-50', 'zoom-75', 'zoom-90', 'zoom-100', 'zoom-125', 'zoom-150', 'zoom-200', '-', 'zoomin', 'zoomout']), '-', 'focus', 'fullscreen', 'compact', '-', 'theme', 'darkpaper') },
   { id: 'insert', label: 'Sisipkan', items: () => I_(
     sub('Gambar', 'image', ['img-upload', 'img-url', 'img-camera']),
     { label: 'Tabel', icon: 'table', enabled: editing, sub: () => [{ el: () => tableGrid((r, c) => T.insertTable(r, c)) }], subCls: 'pop' },

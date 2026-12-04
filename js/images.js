@@ -2,7 +2,7 @@
 import { E } from './state.js';
 import { h, icon, toast, ask, readFile, dialog, field, esc } from './ui.js';
 import { signaturePanel, defaultSize } from './signature.js';
-import { pageAtY, pageBox, imgStyle } from './paginate.js';
+import { pageAtY, pageBox, imgStyle, clientToPage, fromVis, pageVis, visShift } from './paginate.js';
 
 const MAX_SIDE = 2400;
 
@@ -68,10 +68,15 @@ function caretSpot() {
   let rect = r.getClientRects()[0];
   if (!rect || (!rect.width && !rect.height)) { const n = r.startContainer; rect = (n.nodeType === 1 ? (n.childNodes[r.startOffset] || n) : n.parentElement).getBoundingClientRect?.(); }
   if (!rect) return null;
-  const pr = E.pages.getBoundingClientRect(), z = E.zoom;
-  const X = (rect.left - pr.left) / z, Y = (rect.top - pr.top) / z;
-  const pg = pageAtY(Y), b = pageBox(pg);
-  return { pg, x: X - (b.x || 0), y: Y - b.top };
+  return clientToPage(rect.left, rect.top);
+}
+// Where a paste / insert goes: the spot the user last clicked on a page (until they type or move the caret with
+// the keyboard), else the caret. A click on an empty part of a page (margin, header/footer zone, the white space
+// under the text, an empty last page) now counts for THAT page even when the caret could not be put there.
+export function targetSpot() {
+  const c = E.clickSpot, sp = caretSpot();
+  if (c && c.live && E.geo?.pages?.[c.pg] && sp?.pg !== c.pg) return { pg: c.pg, x: c.x, y: c.y, click: true };
+  return sp;
 }
 
 // Images are placed BEHIND the text by default (like a picture "Di belakang teks" in Word / Google Docs),
@@ -84,7 +89,7 @@ export async function insertImage(dataUrl, { alt = '', remote = false, mode = 'b
   if (!remote) { const id = E.addAsset(dataUrl); src = E.assetURL(id); extra = ` data-asset="${id}"`; }
   if (mode !== 'inline' && w && ratio && !E.doc.page.pageless) {
     E.restoreSel();
-    const sp = caretSpot();
+    const sp = targetSpot();
     if (sp) {
       const g = E.geo, b = pageBox(sp.pg);
       let hh = w * ratio;
@@ -95,7 +100,7 @@ export async function insertImage(dataUrl, { alt = '', remote = false, mode = 'b
       const z = topZ(mode) + 1;
       E.insertHTML(`<img src="${esc(src)}"${extra} alt="${esc(alt)}" data-wrap="${mode}" data-pg="${sp.pg}" data-x="${r1(x)}" data-y="${r1(y)}" data-z="${z}" style="width:${r1(w)}px;height:${r1(hh)}px">`);
       const img = [...E.body.querySelectorAll(`img[data-wrap="${mode}"]`)].find(i => +i.dataset.z === z && i.getAttribute('src') === src);
-      if (img) { fixParent(img); requestAnimationFrame(() => select(img)); }
+      if (img) { fixParent(img); anchorToPage(img); imgStyle(img); requestAnimationFrame(() => select(img)); }
       return;
     }
   }
@@ -196,6 +201,11 @@ function boxOf(img) {
   let x = 0, y = 0, el = img;
   while (el && el !== E.pages) { x += el.offsetLeft; y += el.offsetTop; el = el.offsetParent; }
   return { left: x, top: y, w: img.offsetWidth, h: img.offsetHeight };
+}
+// The same box where it is SHOWN (pages side by side shift every page to its own spot).
+function visBox(img) {
+  const b = boxOf(img), pg = isFloat(img) ? +img.dataset.pg || 0 : pageAtY(b.top + b.h / 2), s = visShift(pg);
+  return { left: b.left + s.dx, top: b.top + s.dy, w: b.w, h: b.h };
 }
 const floats = () => [...E.body.querySelectorAll('img[data-wrap="behind"], img[data-wrap="front"]')];
 function topZ(layer) { let m = 0; for (const i of E.body.querySelectorAll(`img[data-wrap="${layer}"]`)) m = Math.max(m, +i.dataset.z || 0); return m; }
@@ -570,7 +580,7 @@ export function position() {
   if (multi.length > 1) { if (selectedAll().length > 1) positionMulti(); else rebuild(); return; }
   const img = selected();
   if (!img || !frame) { if (!img) deselect(); return; }
-  const b = boxOf(img), rot = +img.dataset.rot || 0;
+  const b = visBox(img), rot = +img.dataset.rot || 0;
   Object.assign(frame.style, { left: b.left + 'px', top: b.top + 'px', width: b.w + 'px', height: b.h + 'px', rotate: rot ? rot + 'deg' : '' });
   frame.classList.toggle('small', b.w * E.zoom < 60 || b.h * E.zoom < 60);
   const dim = frame.querySelector('.dim');
@@ -623,7 +633,7 @@ export function startMove(e, img) {
   const locked = isLocked(img);
   const p0 = pt(e), z = E.zoom, g = E.geo, sc = E.canvas;
   const w = img.offsetWidth, hh = img.offsetHeight;
-  const pg0 = +img.dataset.pg || 0, X0 = (pageBox(pg0).x || 0) + (+img.dataset.x || 0), Y0 = pageBox(pg0).top + (+img.dataset.y || 0);
+  const pg0 = +img.dataset.pg || 0, V0 = pageVis(pg0), X0 = V0.x + (+img.dataset.x || 0), Y0 = V0.y + (+img.dataset.y || 0);   // where it is shown
   const s0 = { x: sc?.scrollLeft || 0, y: sc?.scrollTop || 0 };
   let moved = false, last = null, alt = false, raf = 0;
   // Pointer near the top/bottom (or left/right) edge of the view scrolls the pages, so a picture can be
@@ -644,9 +654,8 @@ export function startMove(e, img) {
   };
   const place = () => {
     const dx = (last.clientX - p0.clientX + (sc ? sc.scrollLeft - s0.x : 0)) / z, dy = (last.clientY - p0.clientY + (sc ? sc.scrollTop - s0.y : 0)) / z;
-    const ay = Y0 + dy;
-    const pg = pageAtY(ay + hh / 2), b = pageBox(pg);
-    let x = X0 + dx - (b.x || 0), y = ay - b.top;
+    const c = fromVis(X0 + dx + w / 2, Y0 + dy + hh / 2), pg = c.pg, b = pageBox(pg);   // the page under the picture's centre
+    let x = c.x - w / 2, y = c.y - hh / 2;
     if (!alt) {   // snap to page edges, margins and centre
       const sx = [[0, 0], [g.ML, 0], [b.w - g.MR, w], [b.w, w], [b.w / 2, w / 2]], sy = [[0, 0], [g.MT, 0], [b.h - g.MB, hh], [b.h, hh], [b.h / 2, hh / 2]];
       const T = 6 / z;
@@ -900,7 +909,7 @@ function positionMulti() {
   for (const box of mframe.querySelectorAll('.mm-box')) {
     const img = box._img;
     if (!img?.isConnected) { box.remove(); continue; }
-    const b = boxOf(img), rot = +img.dataset.rot || 0;
+    const b = visBox(img), rot = +img.dataset.rot || 0;
     Object.assign(box.style, { left: b.left + 'px', top: b.top + 'px', width: b.w + 'px', height: b.h + 'px', rotate: rot ? rot + 'deg' : '' });
     const r = img.getBoundingClientRect();
     L = Math.min(L, (r.left - pr.left) / z); T = Math.min(T, (r.top - pr.top) / z);
@@ -950,11 +959,11 @@ function autoScroll(getLast, place) {
   };
   return { kick() { if (!raf) raf = requestAnimationFrame(tick); }, stop() { cancelAnimationFrame(raf); raf = 0; } };
 }
-// Absolute (page-stack) box of a floating picture.
-function absOf(img) { const pg = +img.dataset.pg || 0, b = pageBox(pg); return { img, X: (b.x || 0) + (+img.dataset.x || 0), Y: b.top + (+img.dataset.y || 0), w: img.offsetWidth, h: img.offsetHeight }; }
+// Absolute box of a floating picture, where it is shown (page stack, or the grid of side-by-side pages).
+function absOf(img) { const pg = +img.dataset.pg || 0, v = pageVis(pg); return { img, X: v.x + (+img.dataset.x || 0), Y: v.y + (+img.dataset.y || 0), w: img.offsetWidth, h: img.offsetHeight }; }
 function setAbs(img, X, Y) {
-  const p = pageAtY(Y + img.offsetHeight / 2), pb = pageBox(p);
-  Object.assign(img.dataset, { pg: p, x: r1(X - (pb.x || 0)), y: r1(Y - pb.top) });
+  const w = img.offsetWidth, hh = img.offsetHeight, c = fromVis(X + w / 2, Y + hh / 2);
+  Object.assign(img.dataset, { pg: c.pg, x: r1(c.x - w / 2), y: r1(c.y - hh / 2) });
   imgStyle(img);
 }
 // Drag every selected floating picture together (keeps their spacing; snaps the whole box to the page).
@@ -967,17 +976,17 @@ function startMoveMany(e, list, hit, fresh = false) {
   const p0 = pt(e), z = E.zoom, sc = E.canvas, s0 = { x: sc?.scrollLeft || 0, y: sc?.scrollTop || 0 };
   const BX = Math.min(...items.map(i => i.X)), BY = Math.min(...items.map(i => i.Y));
   const bw = Math.max(...items.map(i => i.X + i.w)) - BX, bh = Math.max(...items.map(i => i.Y + i.h)) - BY;
-  const ps = E.geo.pages || [pageBox(0)], H = ps[ps.length - 1].top + ps[ps.length - 1].h;
+  const ps = E.geo.pages || [pageBox(0)], H = E.geo.cols > 1 ? E.geo.GH : ps[ps.length - 1].top + ps[ps.length - 1].h;
   let moved = false, last = null, alt = false;
   const place = () => {
     const dx = (last.clientX - p0.clientX + (sc ? sc.scrollLeft - s0.x : 0)) / z, dy = (last.clientY - p0.clientY + (sc ? sc.scrollTop - s0.y : 0)) / z;
     let nx = BX + dx, ny = BY + dy;
-    const pg = pageAtY(ny + bh / 2), b = pageBox(pg);
-    let rx = nx - (b.x || 0), ry = ny - b.top;
+    const c = fromVis(nx + bw / 2, ny + bh / 2), pg = c.pg, b = pageBox(pg), v = pageVis(pg);
+    let rx = c.x - bw / 2, ry = c.y - bh / 2;
     if (!alt) [rx, ry] = snapXY(rx, ry, bw, bh, b);
     if (bw <= b.w) rx = Math.max(0, Math.min(b.w - bw, rx));
     if (bh <= b.h) ry = Math.max(0, Math.min(b.h - bh, ry));
-    nx = rx + (b.x || 0); ny = Math.max(0, Math.min(H - bh, ry + b.top));
+    nx = rx + v.x; ny = Math.max(0, Math.min(H - bh, ry + v.y));
     for (const it of items) setAbs(it.img, it.X + nx - BX, it.Y + ny - BY);
     positionMulti();
     const dim = mframe?.querySelector('.dim');
@@ -1086,7 +1095,7 @@ function pasteMany(imgs, tpl, sel) {
   E.restoreSel();
   const g = E.geo, last = g.pages.length - 1;
   const minPg = Math.min(...imgs.map(i => +i.dataset.pg || 0));
-  const tpg = sel && isFloat(sel) ? Math.min(...selectedAllBefore.map(i => +i.dataset.pg || 0).concat(+sel.dataset.pg || 0)) : (caretSpot()?.pg ?? minPg);
+  const tpg = sel && isFloat(sel) ? Math.min(...selectedAllBefore.map(i => +i.dataset.pg || 0).concat(+sel.dataset.pg || 0)) : (targetSpot()?.pg ?? minPg);
   const pgOf = i => Math.max(0, Math.min(last, (+i.dataset.pg || 0) - minPg + tpg));
   const taken = (pg, x, y) => floats().some(f => (+f.dataset.pg || 0) === pg && Math.abs((+f.dataset.x || 0) - x) < 4 && Math.abs((+f.dataset.y || 0) - y) < 4);
   let off = 0;
@@ -1204,7 +1213,7 @@ export function clipHTML(img, meta = true) {
   c.classList.remove('sel');
   if (!c.className) c.removeAttribute('class');
   c.setAttribute('src', srcOf(img));
-  for (const k of ['left', 'top', 'z-index', 'rotate', 'scale', '--pg', '--sx', '--sxl', '--sxr']) c.style.removeProperty(k);
+  for (const k of ['left', 'top', 'z-index', 'rotate', 'scale', '--pg', '--sx', '--sxl', '--sxr', '--mx', '--my', '--mz']) c.style.removeProperty(k);
   if (!c.style.width) c.style.width = r1(img.offsetWidth) + 'px';
   c.dataset.adocs = '1';
   return (meta ? '<meta name="generator" content="amatu-docs">' : '') + c.outerHTML;
@@ -1274,7 +1283,7 @@ export function pasteHTML(clean) {
   }
   E.restoreSel();
   const g = E.geo, w = parseFloat(one.style.width) || 200, hh = parseFloat(one.style.height) || w;
-  let pg = sel && isFloat(sel) ? +sel.dataset.pg || 0 : (caretSpot()?.pg ?? (+one.dataset.pg || 0));
+  let pg = sel && isFloat(sel) ? +sel.dataset.pg || 0 : (targetSpot()?.pg ?? (+one.dataset.pg || 0));
   pg = Math.max(0, Math.min(g.pages.length - 1, pg));
   const b = pageBox(pg);
   let x = +one.dataset.x || 0, y = +one.dataset.y || 0;

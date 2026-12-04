@@ -100,8 +100,8 @@ function draw(i) {
   it.firstChild.replaceChildren(stage);
 }
 
-// y of an element's border box in page space (unscaled), whatever its offsetParent is
-const relY = el => (el.getBoundingClientRect().top - E.body.getBoundingClientRect().top) / (E.zoom || 1);
+// y of an element's border box in the page stack (unscaled, flow — also when pages are shown side by side)
+const relY = el => { let y = 0; for (let e = el; e && e !== E.body; e = e.offsetParent) y += e.offsetTop; return y; };
 function span(c) {
   const po = E.pageOf;
   let a, z;
@@ -140,7 +140,12 @@ function pageBody(i, p) {
   }
   b.querySelectorAll(FLOAT).forEach(x => x.remove());
   const n = E.pageCount;
-  for (const img of E.body.querySelectorAll(FLOAT)) if (Math.max(0, Math.min(n - 1, +img.dataset.pg || 0)) === i) b.append(img.cloneNode(true));
+  for (const img of E.body.querySelectorAll(FLOAT)) if (Math.max(0, Math.min(n - 1, +img.dataset.pg || 0)) === i) {
+    const c = img.cloneNode(true);   // where the picture sits on its page (its shown spot may be shifted in the page grid)
+    c.style.left = ((p.x || 0) + (+img.dataset.x || 0)) + 'px'; c.style.top = (p.top + (+img.dataset.y || 0)) + 'px';
+    c.style.removeProperty('--mx'); c.style.removeProperty('--my');
+    b.append(c);
+  }
   b.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
   b.querySelectorAll('[contenteditable]').forEach(x => x.removeAttribute('contenteditable'));
   b.querySelectorAll('img.sel').forEach(x => x.classList.remove('sel'));
@@ -165,9 +170,8 @@ function setSel(list, anchor) { st.sel = new Set(list); if (anchor != null) st.a
 function goto(i, caret) {
   const g = E.geo;
   if (!g?.pages?.[i]) return;
-  const pr = E.pages.getBoundingClientRect(), cr = E.canvas.getBoundingClientRect();
-  const y = E.canvas.scrollTop + (pr.top - cr.top) + pageTop(i) * E.zoom - hdrH() - 14;
-  E.canvas.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+  E.scrollToPage(i, true);
+  if (caret) { const g2 = E.geo; E.clickSpot = { pg: i, x: g2.ML, y: g2.MT, live: true }; }   // a paste now goes to this page
   if (caret && E.canEdit()) {
     const el = [...E.body.children].find(c => !c.matches(FLOAT) && span(c)?.[0] === i);
     const t = el?.tagName === 'UL' || el?.tagName === 'OL' ? el.querySelector('li') : el;

@@ -5,7 +5,10 @@ import { h } from './ui.js';
 import { paperPx, cm2px } from './docmodel.js';
 
 const SEP_H = 14;
-export const SX_PROPS = ['--pg', '--sx', '--sxl', '--sxr'];
+// --pg / --sx* = pagination & centring (flow); --mx/--my (+ --mz) = where a block or picture is SHOWN when
+// several pages sit side by side (E.cols > 1). None of them is ever saved.
+export const SX_PROPS = ['--pg', '--sx', '--sxl', '--sxr', '--mx', '--my', '--mz'];
+const SX_SEL = '[style*="--pg"], [style*="--sx"], [style*="--mx"], [style*="--my"], [style*="--mz"]';
 
 export function geometry() {
   const p = E.doc.page;
@@ -90,7 +93,7 @@ export function paginateNow() {
     if (fh) g.MB = Math.max(g.MB, g.HD + fh + 10);
   }
   const body = E.body;
-  for (const el of body.querySelectorAll('[style*="--pg"], [style*="--sx"]')) {
+  for (const el of body.querySelectorAll(SX_SEL)) {
     for (const k of SX_PROPS) el.style.removeProperty(k);
     if (!el.getAttribute('style')) el.removeAttribute('style');
   }
@@ -124,6 +127,7 @@ export function paginateNow() {
   if (g.pageless) {
     body.style.minHeight = '';
     E.pageCount = 1; E.pageOf = pageOf; E.pageNotes = [E.fnOrder.slice()];
+    layoutGrid(g);
     layoutFloats();
     renderSheets();
     return;
@@ -180,8 +184,40 @@ export function paginateNow() {
   E.pageNotes = notes;
   const last = pages[pages.length - 1];
   body.style.minHeight = (last.top + last.h) + 'px';
+  layoutGrid(g);
+  if (g.cols > 1) {
+    // side-by-side pages: every block is shown on its page's spot in the grid (translate only — the text still
+    // flows in one column, so typing, offsets and pagination stay exactly as in the normal view)
+    for (const [el, p] of pageOf) {
+      const P = pages[p], dx = P.vx - P.x, dy = P.vy - P.top;
+      if (dx || dy) { el.style.setProperty('--mx', dx + 'px'); el.style.setProperty('--my', dy + 'px'); }
+    }
+  }
+  E.pages.classList.toggle('multi', g.cols > 1);
   layoutFloats();
   renderSheets();
+}
+
+// Where every page is shown: one column (vx = x, vy = top) or E.cols pages per row, left to right.
+function layoutGrid(g) {
+  const pages = g.pages, n = pages.length;
+  const cols = g.pageless || E.printing ? 1 : Math.max(1, Math.min(+E.cols || 1, n));
+  g.cols = cols;
+  if (cols === 1) {
+    for (const p of pages) { p.vx = p.x; p.vy = p.top; }
+    g.GW = g.PW; g.GH = pages[n - 1].top + pages[n - 1].h;
+    E.pages?.classList.remove('multi');
+    return;
+  }
+  const GX = g.GX = 28, GY = 28;
+  let y = 0;
+  for (let r = 0; r * cols < n; r++) {
+    const row = pages.slice(r * cols, r * cols + cols), hh = Math.max(...row.map(p => p.h));
+    row.forEach((p, c) => { p.vx = c * (g.PW + GX) + p.x; p.vy = y; });
+    y += hh + GY;
+  }
+  g.GW = cols * g.PW + (cols - 1) * GX;
+  g.GH = y - GY;
 }
 
 // Floating images (data-wrap behind/front) sit at a fixed spot on a page: data-pg, data-x, data-y (px from the page's
@@ -193,15 +229,39 @@ export function imgStyle(img) {
   const fl = img.dataset.wrap === 'behind' || img.dataset.wrap === 'front';
   if (!fl) { img.style.left = img.style.top = img.style.zIndex = ''; }
   else {
-    const pages = E.geo.pages, pg = Math.max(0, Math.min(pages.length - 1, +img.dataset.pg || 0));
-    img.style.left = ((pages[pg].x || 0) + (+img.dataset.x || 0)) + 'px';
-    img.style.top = (pages[pg].top + (+img.dataset.y || 0)) + 'px';
+    const g = E.geo, pages = g.pages, pg = Math.max(0, Math.min(pages.length - 1, +img.dataset.pg || 0)), P = pages[pg];
+    let L = (P.x || 0) + (+img.dataset.x || 0), T = P.top + (+img.dataset.y || 0);
+    img.style.removeProperty('--mx'); img.style.removeProperty('--my');
+    if (g.cols > 1) {
+      // the picture's anchor block may be shifted to its own grid spot (a transform = the picture's containing
+      // block): place it relative to that block, then shift it by what its page needs beyond the block's shift
+      let tx = P.vx - P.x, ty = P.vy - P.top;
+      const cb = cbOf(img);
+      if (cb) {
+        let ox = cb.clientLeft, oy = cb.clientTop;
+        for (let e = cb; e && e !== E.body; e = e.offsetParent) { ox += e.offsetLeft; oy += e.offsetTop; }
+        L -= ox; T -= oy;
+        tx -= parseFloat(cb.style.getPropertyValue('--mx')) || 0; ty -= parseFloat(cb.style.getPropertyValue('--my')) || 0;
+      }
+      if (tx || ty) { img.style.setProperty('--mx', tx + 'px'); img.style.setProperty('--my', ty + 'px'); }
+    }
+    img.style.left = L + 'px';
+    img.style.top = T + 'px';
     const z = Math.max(-999, Math.min(999, +img.dataset.z || 0));
     img.style.zIndex = img.dataset.wrap === 'behind' ? String(-1000 + z) : String(1000 + z);
   }
   if (!img.getAttribute('style')) img.removeAttribute('style');
 }
+// Nearest block between the picture and the body that is shifted in the side-by-side view (or null).
+function cbOf(img) {
+  for (let e = img.parentElement; e && e !== E.body; e = e.parentElement) if (e.style.getPropertyValue('--mx') || e.style.getPropertyValue('--my')) return e;
+  return null;
+}
 function layoutFloats() {
+  if (E.geo?.cols > 1) {
+    // a picture in front of the text inside a shifted block must stay above the blocks that follow it
+    for (const img of E.body.querySelectorAll('img[data-wrap="front"]')) { const cb = cbOf(img); if (cb) cb.style.setProperty('--mz', '5'); }
+  }
   for (const img of E.body.querySelectorAll('img[data-wrap], img[data-rot], img[data-flip]')) imgStyle(img);
 }
 export const pageTop = i => E.geo?.pages?.[Math.max(0, Math.min((E.geo.pages.length || 1) - 1, i))]?.top || 0;
@@ -227,8 +287,9 @@ export function renderSheets(force = false) {
   const n = g.pageless ? 1 : E.pageCount;
   const P = i => g.pages[i] || g.pages[g.pages.length - 1];
   const last = P(n - 1);
-  const totalH = g.pageless ? Math.max(E.body.offsetHeight, (E.canvas.clientHeight / E.zoom) - 120) : last.top + last.h;
+  const totalH = g.pageless ? Math.max(E.body.offsetHeight, (E.canvas.clientHeight / E.zoom) - 120) : g.cols > 1 ? g.GH : last.top + last.h;
   E.pages.style.height = totalH + 'px';
+  if (g.cols > 1) E.pages.style.width = g.GW + 'px';
   const editing = E.hfEditing;
   const sig = JSON.stringify([n, g, g.pages, pg.header, pg.footer, pg.firstDiff, pg.color, pg.wm, pg.border, d.title, E.pageNotes, d.footnotes, E.fnOrder, editing?.page, editing?.kind]);
   if (sig === lastSig && !force && E.bg.childElementCount === n) { E.layout?.(); return; }
@@ -239,8 +300,8 @@ export function renderSheets(force = false) {
   while (bg.childElementCount > n) bg.lastChild.remove();
   while (bg.childElementCount < n) bg.append(h('div', { class: 'sheet' }));
   [...bg.children].forEach((s, i) => {
-    s.style.top = P(i).top + 'px';
-    s.style.left = (P(i).x || 0) + 'px';
+    s.style.top = (P(i).vy ?? P(i).top) + 'px';
+    s.style.left = (P(i).vx ?? P(i).x ?? 0) + 'px';
     s.style.width = (g.pageless ? g.PW : P(i).w) + 'px';
     s.style.height = (g.pageless ? totalH : P(i).h) + 'px';
     s.dataset.o = P(i).o;
@@ -260,9 +321,9 @@ export function renderSheets(force = false) {
   [...fg.children].forEach(c => { if (c !== keep && !(activeNote && c.contains(activeNote))) c.remove(); });
   for (let i = 0; i < n; i++) {
     const existing = [...fg.children].find(c => +c.dataset.p === i);
-    if (existing && existing.dataset.w == P(i).w) { existing.style.top = P(i).top + 'px'; existing.style.left = (P(i).x || 0) + 'px'; positionNotes(existing, i); continue; }
+    if (existing && existing.dataset.w == P(i).w) { existing.style.top = (P(i).vy ?? P(i).top) + 'px'; existing.style.left = (P(i).vx ?? P(i).x ?? 0) + 'px'; positionNotes(existing, i); continue; }
     existing?.remove();
-    const pf = h('div', { class: 'pfg', dataset: { p: i, w: P(i).w }, style: { position: 'absolute', left: (P(i).x || 0) + 'px', top: P(i).top + 'px', width: (g.pageless ? g.PW : P(i).w) + 'px', height: (g.pageless ? totalH : P(i).h) + 'px' } });
+    const pf = h('div', { class: 'pfg', dataset: { p: i, w: P(i).w }, style: { position: 'absolute', left: (P(i).vx ?? P(i).x ?? 0) + 'px', top: (P(i).vy ?? P(i).top) + 'px', width: (g.pageless ? g.PW : P(i).w) + 'px', height: (g.pageless ? totalH : P(i).h) + 'px' } });
     if (!g.pageless) {
       const hdr = h('div', { class: 'hf hdr', dataset: { kind: 'header', p: i }, style: { height: g.MT + 'px', padding: `${g.HD}px ${g.MR}px 0 ${g.ML}px` } }, h('div', { class: 'hf-in doc-root', html: hfHtml('header', i) }));
       const ftr = h('div', { class: 'hf ftr', dataset: { kind: 'footer', p: i }, style: { height: g.MB + 'px', padding: `0 ${g.MR}px ${g.HD}px ${g.ML}px` } }, h('div', { class: 'hf-in doc-root', html: hfHtml('footer', i) }));
@@ -387,6 +448,28 @@ export function caretPage() {
   if (!s.rangeCount || !E.body.contains(s.anchorNode)) return null;
   const r = s.getRangeAt(0);
   let rect = r.getClientRects()[0] || (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement).getBoundingClientRect();
-  const pr = E.pages.getBoundingClientRect();
-  return pageAtY((rect.top - pr.top) / E.zoom);
+  return clientToPage(rect.left, rect.top).pg;
 }
+// Where a page is shown (E.pages space, unscaled).
+export const pageVis = i => { const p = pageBox(i); return { x: p.vx ?? p.x ?? 0, y: p.vy ?? p.top, w: p.w, h: p.h }; };
+// A point as SHOWN (E.pages space, unscaled) → {pg, x, y} with x/y from that page's top-left corner.
+// One column: the page whose band holds y. Side by side: the nearest page box.
+export function fromVis(X, Y) {
+  const g = E.geo;
+  if (!g?.pages?.length) return { pg: 0, x: X, y: Y };
+  if (!(g.cols > 1)) { const pg = pageAtY(Y), b = pageBox(pg); return { pg, x: X - (b.x || 0), y: Y - b.top }; }
+  let best = 0, bd = Infinity;
+  g.pages.forEach((p, i) => {
+    const dx = X < p.vx ? p.vx - X : X > p.vx + p.w ? X - p.vx - p.w : 0, dy = Y < p.vy ? p.vy - Y : Y > p.vy + p.h ? Y - p.vy - p.h : 0;
+    const d = dx * dx + dy * dy;
+    if (d < bd) { bd = d; best = i; }
+  });
+  const p = g.pages[best];
+  return { pg: best, x: X - p.vx, y: Y - p.vy };
+}
+export function clientToPage(cx, cy) {
+  const pr = E.pages.getBoundingClientRect(), z = E.zoom || 1;
+  return fromVis((cx - pr.left) / z, (cy - pr.top) / z);
+}
+// Shift (shown − flow) of the page holding flow position y.
+export function visShift(pg) { const p = pageBox(pg); return { dx: (p.vx ?? p.x ?? 0) - (p.x || 0), dy: (p.vy ?? p.top) - p.top }; }

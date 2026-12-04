@@ -382,6 +382,12 @@ html[data-theme="dark"] .dlg-ov { background: rgba(0, 0, 0, .45); }
 .r-guide { position: fixed; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--accent); z-index: 60; pointer-events: none; }
 .zoomer { position: relative; }
 .pages { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+/* pages side by side (2 = left & right, 3+ per row): blocks keep flowing in one column and are only SHOWN on their page's spot */
+.pages.multi { overflow: clip; }
+.pages.multi .doc-body [style*="--mx"], .pages.multi .doc-body [style*="--my"] { translate: var(--mx) var(--my); }
+.pages.multi .doc-body [style*="--mz"] { position: relative; z-index: var(--mz); }
+.pages.multi .sheet { cursor: text; }
+.ed.multi .ruler { display: none; }
 .sheets-bg, .sheets-fg { position: absolute; inset: 0; }
 .sheets-bg { z-index: 0; }
 .sheets-fg { z-index: 3; pointer-events: none; }

@@ -2,6 +2,9 @@
 
 @property --pg { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @property --sx { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --mx { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --my { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --mz { syntax: '<integer>'; inherits: false; initial-value: 0; }
 @property --sb { syntax: '*'; inherits: false; }
 @property --sa { syntax: '*'; inherits: false; }
 

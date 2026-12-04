@@ -32,6 +32,7 @@ const notify = msg => { bc?.postMessage(msg); listeners.forEach(f => f(msg)); };
 export const Store = {
   onChange(f) { listeners.add(f); return () => listeners.delete(f); },
   async list() { return req((await os('meta')).getAll()); },
+  async meta(id) { return req((await os('meta')).get(id)); },
   async get(id) {
     const d = await open();
     const t = d.transaction(['meta', 'docs']);

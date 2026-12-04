@@ -6,7 +6,9 @@ import { Store } from './store.js';
 import { normalizeDoc, applyStyleVars, newDoc } from './docmodel.js';
 import { ensureFontsIn, ensureFont } from './fonts.js';
 import { buildEditor, updateToolbar, setSaveState, updateStatus, layoutToolbar, refreshAvatar } from './chrome.js';
-import { paginateNow, caretPage, pageAtY } from './paginate.js';
+import { paginateNow, caretPage, pageAtY, SX_PROPS, clientToPage, pageVis } from './paginate.js';
+import { mergeDocs } from './sharing.js';
+import { eq } from './live.js';
 import { CMD, run, KBD, item, tableItems } from './commands.js';
 import * as F from './format.js';
 import * as T from './tables.js';
@@ -210,7 +212,7 @@ E.hydrate = html => {
 };
 E.serialize = () => {
   const c = E.body.cloneNode(true);
-  c.querySelectorAll('[style]').forEach(el => { for (const k of ['--pg', '--sx', '--sxl', '--sxr']) el.style.removeProperty(k); if (!el.getAttribute('style')) el.removeAttribute('style'); });
+  c.querySelectorAll('[style]').forEach(el => { for (const k of SX_PROPS) el.style.removeProperty(k); if (!el.getAttribute('style')) el.removeAttribute('style'); });
   c.querySelectorAll('img[data-asset]').forEach(i => i.setAttribute('src', ''));
   c.querySelectorAll('.eq').forEach(x => x.replaceChildren());
   c.querySelectorAll('.cell-sel, .on, .sel').forEach(x => { x.classList.remove('cell-sel', 'on', 'sel'); if (!x.className) x.removeAttribute('class'); });
@@ -261,14 +263,28 @@ E.save = async () => {
   if (!E.doc || E.previewing) return;
   saveSoon.cancel();
   N.gcFootnotes();
-  const html = E.serialize();
+  let html = E.serialize();
+  // another device / tab saved this document since we last read or wrote it: merge its copy in first
+  try {
+    const m = E._base ? await Store.meta(E.doc.id) : null;
+    if (m && E._baseMod && m.modified !== E._baseMod && !E.dead) {
+      const d = await Store.get(E.doc.id), theirs = d && docState(d.html, d);
+      if (theirs && !eq(theirs, E._base)) {
+        const mine = docState(html), x = mergeDocs(E._base, mine, theirs);
+        E.doc.assets = { ...(d.assets || {}), ...E.doc.assets };
+        if (!eq(x, mine)) { applyState(x); html = E.serialize(); }
+      }
+    }
+  } catch { }
   E.doc.html = html;
   if (E.dirty) E.doc.modified = Date.now();
   E.doc.preview = makePreview(html);
   E.doc.words = E._wc?.words ?? countText(E.body.innerText || '').words;
   E.doc.title = E.doc.title || 'Dokumen tanpa judul';
   try {
+    const base = docState(html);
     await Store.put(E.doc);
+    E._base = base; E._baseMod = E.doc.modified;
     E.dirty = false;
     setSaveState('saved');
     P.maybeAutoVersion();
@@ -287,8 +303,35 @@ E.refreshAvatar = () => refreshAvatar();
 E.wordCount = () => E._wc || countText(E.body.innerText || '');
 E.caretPage = () => caretPage();
 E.scrollPage = () => {
-  const y = (E.canvas.scrollTop + E.canvas.clientHeight / 2 - E.zoomer.offsetTop) / E.zoom;
-  return pageAtY(y);
+  const c = E.canvas, cr = c.getBoundingClientRect();
+  return clientToPage(cr.left + c.clientWidth / 2, cr.top + c.clientHeight / 2).pg;
+};
+E.minZoom = () => (E.geo?.cols > 1 ? .1 : .3);
+const hdrPx = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr-h')) || 0;
+// Scrolls so page i (where it is shown) starts just under the toolbar.
+E.scrollToPage = (i, smooth = false) => {
+  const c = E.canvas, v = pageVis(i), z = E.zoom, pr = E.pages.getBoundingClientRect(), cr = c.getBoundingClientRect();
+  const o = { top: Math.max(0, c.scrollTop + pr.top - cr.top + v.y * z - hdrPx() - 14), behavior: smooth ? 'smooth' : 'auto' };
+  const L = pr.left + v.x * z, R = L + v.w * z;
+  if (L < cr.left + 8 || R > cr.right - 8) o.left = Math.max(0, c.scrollLeft + L - cr.left - Math.max(16, (c.clientWidth - v.w * z) / 2));
+  c.scrollTo(o);
+};
+// Page view: 1 = pages under each other, 2 = left & right (side by side), 3+ = that many pages per row. Still editable.
+E.setCols = (n, { quiet = false } = {}) => {
+  n = Math.max(1, Math.min(12, Math.round(+n) || 1));
+  if (n > 1 && E.doc.page.pageless) { toast('Tampilan halaman hanya untuk tata letak cetak'); return; }
+  const cur = E.caretPage?.() ?? E.scrollPage();
+  const keep = E.scrollPage();
+  E.cols = n;
+  if (n > 2) E.lastMany = Prefs.lastMany = n;
+  Prefs.cols = n; savePrefs();
+  E.zoomFit = true;
+  E.paginateNow();
+  E.layout();
+  E.scrollToPage(cur != null && Math.abs(cur - keep) <= Math.max(2, n) ? cur : keep);
+  Img.position();
+  updateToolbar(); updateStatus();
+  if (!quiet) toast(n === 1 ? 'Satu halaman' : n === 2 ? 'Dua halaman berdampingan — kiri & kanan' : `${n} halaman per baris — gulir untuk melihat semuanya`);
 };
 E.drawEdit = img => N.drawingDialog(img);
 E.imgTool = (kind, img) => imageTool(kind, img);
@@ -310,13 +353,14 @@ E.layout = () => {
   if (E.zoomFit && !E.printing) {
     const lp = E.left ? E.left.offsetWidth + 24 : 0, rp = E.right ? E.right.offsetWidth + 24 : 0;
     const avail = E.canvas.clientWidth - lp - rp - (innerWidth < 760 ? 16 : 48);
-    E.zoom = Math.max(.3, Math.min(2, avail / g.PW));
+    E.zoom = Math.max(E.minZoom(), Math.min(2, avail / (g.cols > 1 ? g.GW : g.PW)));
     if (!g.pageless && innerWidth >= 760) E.zoom = Math.min(E.zoom, 1);
   }
   const z = E.zoom;
   const focus = E.root.classList.contains('focus');
   document.documentElement.style.setProperty('--hdr-h', (focus ? 0 : E.ui.top.offsetHeight + 8) + 'px');
-  const W = g.PW * z, Hh = (parseFloat(E.pages.style.height) || g.PH) * z;
+  E.root.classList.toggle('multi', g.cols > 1);
+  const W = (g.cols > 1 ? g.GW : g.PW) * z, Hh = (parseFloat(E.pages.style.height) || g.PH) * z;
   E.pages.style.transform = z === 1 ? '' : `scale(${z})`;
   E.zoomer.style.width = W + 'px';
   E.zoomer.style.height = Hh + 'px';
@@ -325,10 +369,11 @@ E.layout = () => {
   const rp = E.right ? E.right.offsetWidth + 24 : 0;
   const cmtW = 324;
   const hasCards = !!(E.draft || E.doc.comments.some(c => !c.resolved) || E.body.querySelector('.sg'));
-  let left = Math.max(lp + 16, (cw - W) / 2);
+  const pad = innerWidth < 760 ? 8 : 16;   // phone: the page(s) sit 8 px from both edges
+  let left = Math.max(lp + pad, (cw - W) / 2);
   let fits = cw - rp - (left + W) >= cmtW;
   if (hasCards && !fits) { const l2 = cw - rp - cmtW - W; if (l2 >= lp + 16) { left = l2; fits = true; } }
-  if (left + W + 16 > cw - rp) left = Math.max(lp + 16, cw - rp - W - 16);
+  if (left + W + pad > cw - rp) left = Math.max(lp + pad, cw - rp - W - pad);
   left = Math.max(innerWidth < 760 ? 8 : 12, left);
   E.view.cmtFits = fits || (cw - rp - lp - W - 32 >= cmtW);
   E.zoomer.style.marginLeft = left + 'px';
@@ -342,7 +387,7 @@ E.layout = () => {
 E.setZoom = v => {
   const frac = (E.canvas.scrollTop + E.canvas.clientHeight / 3) / Math.max(1, E.canvas.scrollHeight);
   if (v === 'fit') E.zoomFit = true;
-  else { E.zoomFit = false; E.zoom = Math.max(.3, Math.min(3, v)); }
+  else { E.zoomFit = false; E.zoom = Math.max(E.minZoom(), Math.min(3, v)); }
   if (E.doc.page.pageless) E.paginateNow();
   E.layout();
   E.canvas.scrollTop = frac * E.canvas.scrollHeight - E.canvas.clientHeight / 3;
@@ -351,7 +396,7 @@ E.setZoom = v => {
 // Zoom to z keeping the paper point under the pointer (cx, cy) in place — trackpad pinch / Ctrl+scroll.
 E.zoomAt = (z, cx, cy) => {
   const c = E.canvas, z0 = E.zoom;
-  z = Math.max(.3, Math.min(3, Math.round(z * 1000) / 1000));
+  z = Math.max(E.minZoom(), Math.min(3, Math.round(z * 1000) / 1000));
   if (Math.abs(z - z0) < .0005 && !E.zoomFit) return;
   const cr = c.getBoundingClientRect();
   if (cx == null) { cx = cr.left + c.clientWidth / 2; cy = cr.top + c.clientHeight / 2; }
@@ -379,6 +424,7 @@ E.togglePageless = force => {
   E.doc.page.pageless = v;
   E.changed();
   E.applyView();
+  updateStatus();
 };
 E.setMode = m => {
   if (E.mode === m) return;
@@ -482,6 +528,7 @@ function onInput(e) {
   E.changed();
 }
 function onKeyDown(e) {
+  if (E.clickSpot && !e.metaKey && !e.ctrlKey && !/^(Shift|Alt|Meta|Control|CapsLock|Fn)$/.test(e.key)) E.clickSpot.live = false;   // typing / arrows: the caret leads again
   if (!E.canEdit()) return;
   if (e.isComposing) return;
   if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -498,7 +545,7 @@ function onKeyDown(e) {
 function setClipboard(e, r) {
   const d = document.createElement('div');
   d.append(r.cloneContents());
-  d.querySelectorAll('[style]').forEach(el => { for (const k of ['--pg', '--sx', '--sxl', '--sxr']) el.style.removeProperty(k); if (!el.getAttribute('style')) el.removeAttribute('style'); });
+  d.querySelectorAll('[style]').forEach(el => { for (const k of SX_PROPS) el.style.removeProperty(k); if (!el.getAttribute('style')) el.removeAttribute('style'); });
   d.querySelectorAll('img[data-asset]').forEach(i => { const v = E.doc.assets[i.dataset.asset]; if (v) i.setAttribute('src', v); });
   d.querySelectorAll('.cell-sel,.sel,.on').forEach(x => x.classList.remove('cell-sel', 'sel', 'on'));
   e.clipboardData.setData('text/html', '<meta name="generator" content="amatu-docs">' + d.innerHTML);
@@ -838,6 +885,168 @@ function onScroll() {
 }
 const onResize = debounce(() => { if (E.dead) return; layoutToolbar(); if (E.doc.page.pageless) E.paginateNow(); E.layout(); }, 80);
 
+
+/* ---------------- Clicks on a page: the caret (and a paste) goes to the page that was clicked ---------------- */
+// Puts the caret on page pg as near as possible to the point (cx, cy): in the block under / above the point, else the
+// first block of the page. An empty last page (after a page break) gets a paragraph to type in.
+E.caretToPage = (pg, cx, cy) => {
+  if (!E.canEdit() || !E.geo?.pages?.[pg]) return false;
+  const units = [];
+  for (const [el, p] of E.pageOf) if (p === pg && el.isConnected && el.tagName !== 'HR' && !el.closest('[contenteditable="false"]')) units.push(el);
+  let range = null;
+  if (!units.length) {
+    const last = E.body.lastElementChild;
+    if (pg !== E.pageCount - 1 || !last?.matches('hr.pb')) return false;
+    H.before();
+    const p = document.createElement('p'); p.innerHTML = '<br>';
+    E.body.append(p);
+    E.paginateNow();
+    range = document.createRange(); range.setStart(p, 0); range.collapse(true);
+    E.changed();
+  } else {
+    let t = units[0];
+    for (const u of units) if (u.getBoundingClientRect().top <= cy) t = u;
+    const r = t.getBoundingClientRect();
+    const x = Math.max(r.left + 2, Math.min(r.right - 2, cx)), y = Math.max(r.top + 2, Math.min(r.bottom - 3, cy));
+    range = document.caretRangeFromPoint?.(x, y) || null;
+    const n = range?.startContainer, el = n && (n.nodeType === 1 ? n : n.parentElement);
+    if (!range || !t.contains(n) || el?.tagName === 'IMG' || el?.closest('[contenteditable="false"]')) {
+      range = document.createRange();
+      const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT, { acceptNode: x => x.data.trim() ? 1 : 3 });
+      let first = null, lastT = null;
+      for (let x = w.nextNode(); x; x = w.nextNode()) { first ||= x; lastT = x; }
+      if (cy > r.bottom && lastT) range.setStart(lastT, lastT.data.length);
+      else if (first) range.setStart(first, 0);
+      else range.setStart(t.querySelector('li, td, th, p') || t, 0);
+      range.collapse(true);
+    }
+  }
+  E.body.focus({ preventScroll: true });
+  const s = getSelection(); s.removeAllRanges(); s.addRange(range);
+  E.lastRange = range.cloneRange(); E.lastEd = E.body;
+  return true;
+};
+let downAt = null;
+// mousedown (capture) anywhere on the pages: remember the page and spot that was clicked. A click that would not put
+// the caret on that page — the header/footer zone, the paper outside the text, the gap between pages, an empty last
+// page, or (pages side by side) any empty part of a page — puts it there ourselves.
+function onPagesDown(e) {
+  downAt = null;
+  if (e.button !== 0 || E.dead || !E.geo || E.geo.pageless) return;
+  const sp = clientToPage(e.clientX, e.clientY);
+  E.clickSpot = { pg: sp.pg, x: sp.x, y: sp.y, live: true };
+  const t = e.target;
+  if (E.hfEditing || t.tagName === 'IMG' || t.closest?.('.img-frame, .img-multi, .fnotes, .hf.editing')) return;
+  if (!E.canEdit() || e.shiftKey || e.detail > 1) return;
+  const grid = E.geo.cols > 1;
+  const dead = !E.body.contains(t) || (grid && (t === E.body || (t.parentElement === E.body && /^(UL|OL)$/.test(t.tagName))));
+  if (dead) {
+    if (Img.hitFloat?.(e)) return;
+    e.preventDefault();
+    if (Img.selected()) Img.deselect();
+    E.caretToPage(sp.pg, e.clientX, e.clientY);
+    return;
+  }
+  downAt = { x: e.clientX, y: e.clientY, pg: sp.pg };
+}
+// After an ordinary click on the text side of a page, the browser may still put the caret on the next / previous page
+// (a click in the white space at the bottom of a page lands in the margin of the first block of the next page).
+function onPagesUp(e) {
+  const d = downAt; downAt = null;
+  if (!d || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return;
+  setTimeout(() => {
+    if (E.dead || E._imgDown || Img.selected()) return;
+    const r = E.range();
+    if (!r || !r.collapsed || !E.body.contains(r.startContainer)) return;
+    if (caretPage() !== d.pg) E.caretToPage(d.pg, d.x, d.y);
+  }, 0);
+}
+
+/* ---------------- Where you were: kept across a reload of the tab ---------------- */
+const VKEY = 'adocs.view.';
+function saveView() {
+  if (!E.doc || E.dead || !E.geo || E._restoring) return;
+  try {
+    const c = E.canvas, cr = c.getBoundingClientRect(), pr = E.pages.getBoundingClientRect(), z = E.zoom;
+    const sp = clientToPage(cr.left + c.clientWidth / 2, cr.top + hdrPx() + 1);
+    const v = pageVis(sp.pg);
+    const Y = (cr.top + hdrPx() + 1 - pr.top) / z;
+    sessionStorage.setItem(VKEY + E.doc.id, JSON.stringify({ pg: sp.pg, oy: Y - v.y, sl: c.scrollLeft, sel: selPath(), t: Date.now() }));
+  } catch { }
+}
+const saveViewSoon = debounce(saveView, 250);
+function restoreView() {
+  let v = null;
+  try { v = JSON.parse(sessionStorage.getItem(VKEY + E.doc.id) || 'null'); } catch { }
+  if (!v || Date.now() - v.t > 12 * 3600e3) return false;
+  const go = () => {
+    if (E.dead || !E._restoring || !E.geo?.pages?.length) return;
+    const c = E.canvas, cr = c.getBoundingClientRect(), pr = E.pages.getBoundingClientRect(), z = E.zoom;
+    const p = pageVis(Math.min(v.pg, E.geo.pages.length - 1));
+    c.scrollTop += pr.top + (p.y + v.oy) * z - (cr.top + hdrPx() + 1);
+    if (v.sl) c.scrollLeft = v.sl;
+  };
+  E._restoring = true;
+  if (v.sel && E.mode !== 'view') setSelPath(v.sel);
+  go();
+  requestAnimationFrame(go);
+  document.fonts?.ready.then(() => requestAnimationFrame(go));
+  const stop = () => { E._restoring = false; ['wheel', 'keydown', 'pointerdown', 'touchstart'].forEach(k => removeEventListener(k, stop, true)); };
+  ['wheel', 'keydown', 'pointerdown', 'touchstart'].forEach(k => addEventListener(k, stop, true));
+  setTimeout(() => { if (E._restoring) { go(); stop(); } }, 2500);
+  return true;
+}
+
+/* ---------------- The same document changed on another device / tab (Portal AMATU sync) ---------------- */
+// The open document takes the other copy in place — merged paragraph by paragraph with what was typed here — instead
+// of the page reloading (which threw you back to the first page).
+const SYNC_KEYS = ['title', 'page', 'styles', 'footnotes', 'comments', 'drawings', 'charts', 'citations', 'citeStyle', 'lang'];
+const jclone = o => (o == null ? o : JSON.parse(JSON.stringify(o)));
+function docState(html, d = E.doc) { const o = { html: html ?? '' }; for (const k of SYNC_KEYS) o[k] = jclone(d[k]); return o; }
+let remoteT = 0, remoteBusy = false;
+async function onRemote(e) {
+  const keys = e.detail?.keys || [];
+  if (!keys.includes('db:amatu-docs') || !E.doc || E.dead) return;
+  clearTimeout(remoteT);
+  if (remoteBusy || E.previewing || E.hfEditing || E.hist.grp || dialogOpen() || document.activeElement === E.ui.title) { remoteT = setTimeout(() => onRemote(e), 1200); return; }
+  remoteBusy = true;
+  try {
+    const doc = E.doc, d = await Store.get(doc.id);
+    if (!d || E.dead || E.doc !== doc || !E._base) return;
+    const theirs = docState(d.html, d);
+    if (eq(theirs, E._base)) return;                       // only listing data changed (opened, star…)
+    const mine = docState(E.serialize());
+    const local = E.dirty || !eq(mine, E._base);
+    const x = local ? mergeDocs(E._base, mine, theirs) : theirs;
+    doc.assets = { ...(d.assets || {}), ...doc.assets };
+    applyState(x);
+    E._base = theirs; E._baseMod = d.modified;
+    if (local && !eq(x, theirs)) E.changed();
+    else { E.dirty = false; doc.modified = d.modified; setSaveState('saved'); }
+  } catch (err) { console.warn('[docs] sinkron', err); }
+  finally { remoteBusy = false; }
+}
+function applyState(x) {
+  const c = E.canvas, st = c.scrollTop, sl = c.scrollLeft, d = E.doc;
+  for (const k of SYNC_KEYS) if (x[k] !== undefined) d[k] = jclone(x[k]);
+  normalizeDoc(d);
+  if (document.activeElement !== E.ui.title) E.ui.title.value = d.title;
+  document.title = d.title + ' - Amatu Docs';
+  if ((x.html || '') !== E.serialize()) {
+    const s = H.snap();
+    H.push(s);
+    Img.deselect();
+    E.body.innerHTML = E.hydrate(x.html);
+    if (document.activeElement === E.body) setSelPath(s.sel);
+    N.renderEquations();
+  }
+  E.applyDocStyles();
+  R.renderCards();
+  E.layout();
+  c.scrollTop = st; c.scrollLeft = sl;
+  updateToolbar(); updateStatus();
+}
+
 function bind() {
   const b = E.body;
   listen(b, 'beforeinput', onBeforeInput);
@@ -856,6 +1065,9 @@ function bind() {
   listen(b, 'mousedown', () => { E.pendingSize = null; });
   listen(b, 'mousedown', onImgDown, true);
   listen(E.pages, 'pointerdown', Img.noteTap, true);
+  listen(E.pages, 'mousedown', onPagesDown, true);
+  listen(E.pages, 'mouseup', onPagesUp, true);
+  listen(window, 'amatu:change', onRemote);
   listen(b, 'dragstart', e => { if (e.target.tagName === 'IMG' && Img.isFloat(e.target)) e.preventDefault(); });
   // Trackpad pinch (Chrome/Edge/Firefox send it as Ctrl+wheel) or Ctrl/⌘+scroll = zoom the paper around the pointer;
   // over a selected picture it zooms that picture instead. Safari sends gesture* events.
@@ -886,8 +1098,10 @@ function bind() {
   listen(document, 'keydown', onGlobalKey, true);
   listen(window, 'resize', onResize);
   listen(E.canvas, 'scroll', onScroll, { passive: true });
-  listen(document, 'visibilitychange', () => { if (document.hidden && E.dirty) E.save(); });
-  listen(window, 'pagehide', () => { if (E.dirty) E.save(); });
+  listen(E.canvas, 'scroll', saveViewSoon, { passive: true });
+  listen(document, 'selectionchange', saveViewSoon);
+  listen(document, 'visibilitychange', () => { if (document.hidden) { saveView(); if (E.dirty) E.save(); } });
+  listen(window, 'pagehide', () => { saveView(); if (E.dirty) E.save(); });
   const t = E.ui.title;
   listen(t, 'input', () => { E.doc.title = t.value; document.title = (t.value || 'Dokumen tanpa judul') + ' - Amatu Docs'; E.dirty = true; setSaveState('saving'); saveSoon(); E.paginate(); });
   listen(t, 'keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); if (!t.value.trim()) { t.value = 'Dokumen tanpa judul'; E.doc.title = t.value; } E.restoreSel(); } });
@@ -908,7 +1122,10 @@ export async function openEditor(root, id, app) {
   E.assets = new Map();
   E.view = { ruler: Prefs.ruler, outline: false, left: null, np: false, panel: null, cmtFits: true };
   E.zoom = 1;
-  E.zoomFit = innerWidth < 900;
+  E.cols = doc.page?.pageless ? 1 : Math.max(1, Math.min(12, +Prefs.cols || 1));
+  E.lastMany = +Prefs.lastMany || 4;
+  E.clickSpot = null; E._restoring = false;
+  E.zoomFit = innerWidth < 900 || E.cols > 1;
   const el = buildEditor();
   root.replaceChildren(el);
   E.root.dataset.mode = E.mode;
@@ -916,6 +1133,7 @@ export async function openEditor(root, id, app) {
   document.title = doc.title + ' - Amatu Docs';
   E.body.lang = doc.lang === 'en' ? 'en' : 'id';
   E.body.innerHTML = E.hydrate(doc.html);
+  E._base = docState(doc.html, doc); E._baseMod = doc.modified;
   if (E.mode === 'view') E.body.contentEditable = 'false';
   try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch {}
   normalizeBody();
@@ -942,6 +1160,7 @@ export async function openEditor(root, id, app) {
       if (first) { const r = document.createRange(); r.setStart(first, 0); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
     }
     E.layout();
+    restoreView();   // back where you were when this tab reloaded
   });
   return {
     async destroy() {

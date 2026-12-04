@@ -182,7 +182,10 @@ export function mountHome(root, { openDoc, openTheme, openPrefs, importFiles }) 
   }
 
   const off = Store.onChange(() => load());
+  // documents changed on another device (Portal AMATU sync): refresh the list in place
+  const onSync = e => { if ((e.detail?.keys || []).includes('db:amatu-docs')) load(); };
+  addEventListener('amatu:change', onSync);
   load();
   search.focus({ preventScroll: true });
-  return { destroy() { off(); closeMenus(0); } };
+  return { destroy() { off(); removeEventListener('amatu:change', onSync); closeMenus(0); } };
 }
