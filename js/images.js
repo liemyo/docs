@@ -208,6 +208,22 @@ function visBox(img) {
   return { left: b.left + s.dx, top: b.top + s.dy, w: b.w, h: b.h };
 }
 const floats = () => [...E.body.querySelectorAll('img[data-wrap="behind"], img[data-wrap="front"]')];
+// Half the size of what is SEEN of a w × hh picture turned by rot degrees (a portrait photo turned 90° shows landscape).
+function seenHalf(w, hh, rot) {
+  const t = (rot || 0) * Math.PI / 180, c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t));
+  return { ex: (w * c + hh * s) / 2, ey: (w * s + hh * c) / 2 };
+}
+// Keep the SEEN box of a picture (top-left x, y of its unturned box) on page box b: centre stays, only the
+// visible part is clamped, so a turned picture can reach the page edges like it looks.
+function clampSeen(x, y, w, hh, rot, b, snap) {
+  const { ex, ey } = seenHalf(w, hh, rot);
+  let vx = x + w / 2 - ex, vy = y + hh / 2 - ey;
+  const vw = 2 * ex, vh = 2 * ey;
+  if (snap) [vx, vy] = snapXY(vx, vy, vw, vh, b);
+  if (vw <= b.w) vx = Math.max(0, Math.min(b.w - vw, vx)); else vx = Math.max(b.w - vw, Math.min(0, vx));
+  if (vh <= b.h) vy = Math.max(0, Math.min(b.h - vh, vy)); else vy = Math.max(b.h - vh, Math.min(0, vy));
+  return { x: vx + ex - w / 2, y: vy + ey - hh / 2, vx, vy };
+}
 function topZ(layer) { let m = 0; for (const i of E.body.querySelectorAll(`img[data-wrap="${layer}"]`)) m = Math.max(m, +i.dataset.z || 0); return m; }
 function renumber(layer) {
   floats().filter(i => i.dataset.wrap === layer).sort((a, b) => (+a.dataset.z || 0) - (+b.dataset.z || 0)).forEach((i, k) => { i.dataset.z = k + 1; });
@@ -585,6 +601,11 @@ export function position() {
   frame.classList.toggle('small', b.w * E.zoom < 60 || b.h * E.zoom < 60);
   const dim = frame.querySelector('.dim');
   dim.textContent = `${(b.w * 2.54 / 96).toFixed(1)} × ${(b.h * 2.54 / 96).toFixed(1)} cm${rot ? ` · ${rot}°` : ''}`;
+  if (rot) {   // the frame is turned with the picture: keep the label level, just under what is seen
+    const { ey } = seenHalf(b.w, b.h, rot), t = -rot * Math.PI / 180, d = ey + 16 / (E.zoom || 1);
+    Object.assign(dim.style, { left: '50%', top: '50%', bottom: 'auto', transformOrigin: '0 0',
+      transform: `translate(${-d * Math.sin(t)}px, ${d * Math.cos(t)}px) rotate(${-rot}deg) translate(-50%, -50%)` });
+  } else Object.assign(dim.style, { left: '', top: '', bottom: '', transformOrigin: '', transform: '' });
   if (!frame._busy) dim.style.display = 'none';
   if (bar) {
     const r = frame.getBoundingClientRect(), bb = bar.getBoundingClientRect();
@@ -655,20 +676,13 @@ export function startMove(e, img) {
   const place = () => {
     const dx = (last.clientX - p0.clientX + (sc ? sc.scrollLeft - s0.x : 0)) / z, dy = (last.clientY - p0.clientY + (sc ? sc.scrollTop - s0.y : 0)) / z;
     const c = fromVis(X0 + dx + w / 2, Y0 + dy + hh / 2), pg = c.pg, b = pageBox(pg);   // the page under the picture's centre
-    let x = c.x - w / 2, y = c.y - hh / 2;
-    if (!alt) {   // snap to page edges, margins and centre
-      const sx = [[0, 0], [g.ML, 0], [b.w - g.MR, w], [b.w, w], [b.w / 2, w / 2]], sy = [[0, 0], [g.MT, 0], [b.h - g.MB, hh], [b.h, hh], [b.h / 2, hh / 2]];
-      const T = 6 / z;
-      for (const [v, o] of sx) if (Math.abs(x + o - v) < T) { x = v - o; break; }
-      for (const [v, o] of sy) if (Math.abs(y + o - v) < T) { y = v - o; break; }
-    }
-    if (w <= b.w) x = Math.max(0, Math.min(b.w - w, x)); else x = Math.max(b.w - w, Math.min(0, x));
-    if (hh <= b.h) y = Math.max(0, Math.min(b.h - hh, y)); else y = Math.max(b.h - hh, Math.min(0, y));
+    // snap + keep on the page by what is SEEN (a turned picture's box differs from its unturned one)
+    const { x, y, vx, vy } = clampSeen(c.x - w / 2, c.y - hh / 2, w, hh, +img.dataset.rot || 0, b, !alt);
     Object.assign(img.dataset, { pg, x: r1(x), y: r1(y) });
     imgStyle(img);
     position();
     const dim = frame?.querySelector('.dim');
-    if (dim) { dim.style.display = ''; dim.textContent = `X ${(x * 2.54 / 96).toFixed(2)} cm · Y ${(y * 2.54 / 96).toFixed(2)} cm · hal. ${pg + 1}`; }
+    if (dim) { dim.style.display = ''; dim.textContent = `X ${(vx * 2.54 / 96).toFixed(2)} cm · Y ${(vy * 2.54 / 96).toFixed(2)} cm · hal. ${pg + 1}`; }
   };
   const mv = ev => {
     const p = pt(ev);
@@ -974,8 +988,9 @@ function startMoveMany(e, list, hit, fresh = false) {
   if (!items.length) return;
   const locked = list.some(isLocked);
   const p0 = pt(e), z = E.zoom, sc = E.canvas, s0 = { x: sc?.scrollLeft || 0, y: sc?.scrollTop || 0 };
-  const BX = Math.min(...items.map(i => i.X)), BY = Math.min(...items.map(i => i.Y));
-  const bw = Math.max(...items.map(i => i.X + i.w)) - BX, bh = Math.max(...items.map(i => i.Y + i.h)) - BY;
+  for (const i of items) { const { ex, ey } = seenHalf(i.w, i.h, +i.img.dataset.rot || 0); i.ex = ex; i.ey = ey; }   // what is seen of turned pictures
+  const BX = Math.min(...items.map(i => i.X + i.w / 2 - i.ex)), BY = Math.min(...items.map(i => i.Y + i.h / 2 - i.ey));
+  const bw = Math.max(...items.map(i => i.X + i.w / 2 + i.ex)) - BX, bh = Math.max(...items.map(i => i.Y + i.h / 2 + i.ey)) - BY;
   const ps = E.geo.pages || [pageBox(0)], H = E.geo.cols > 1 ? E.geo.GH : ps[ps.length - 1].top + ps[ps.length - 1].h;
   let moved = false, last = null, alt = false;
   const place = () => {
@@ -1103,9 +1118,7 @@ function pasteMany(imgs, tpl, sel) {
   const gmap = {}, zc = { behind: topZ('behind'), front: topZ('front') };
   for (const i of imgs) {
     const pg = pgOf(i), b = pageBox(pg), w = parseFloat(i.style.width) || 200, hh = parseFloat(i.style.height) || w;
-    let x = (+i.dataset.x || 0) + off, y = (+i.dataset.y || 0) + off;
-    if (w <= b.w) x = Math.max(0, Math.min(b.w - w, x));
-    if (hh <= b.h) y = Math.max(0, Math.min(b.h - hh, y));
+    const { x, y } = clampSeen((+i.dataset.x || 0) + off, (+i.dataset.y || 0) + off, w, hh, +i.dataset.rot || 0, b, false);
     if (i.dataset.grp) i.dataset.grp = gmap[i.dataset.grp] ||= newGid();
     delete i.dataset.lock;
     Object.assign(i.dataset, { pg, x: r1(x), y: r1(y), z: ++zc[i.dataset.wrap], adnew: '1' });
@@ -1289,8 +1302,7 @@ export function pasteHTML(clean) {
   let x = +one.dataset.x || 0, y = +one.dataset.y || 0;
   const taken = (x, y) => floats().some(i => (+i.dataset.pg || 0) === pg && Math.abs((+i.dataset.x || 0) - x) < 4 && Math.abs((+i.dataset.y || 0) - y) < 4);
   for (let n = 0; n < 40 && taken(x, y); n++) { x += 16; y += 16; }
-  x = w <= b.w ? Math.max(0, Math.min(b.w - w, x)) : 0;
-  y = hh <= b.h ? Math.max(0, Math.min(b.h - hh, y)) : 0;
+  ({ x, y } = clampSeen(x, y, w, hh, +one.dataset.rot || 0, b, false));
   const layer = one.dataset.wrap;
   Object.assign(one.dataset, { pg, x: r1(x), y: r1(y), z: topZ(layer) + 1, adnew: '1' });
   E.insertHTML(tpl.innerHTML);
