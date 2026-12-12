@@ -62,9 +62,11 @@ const app = {
   },
 };
 
+let again = false;
 async function route() {
-  if (busy) return;
+  if (busy) { again = true; return; }   // the hash changed meanwhile (e.g. Back while a document waits): route once more
   busy = true;
+  again = false;
   try {
     closeMenus(0);
     document.querySelectorAll('.float-bar, .tip').forEach(x => x.remove());
@@ -99,7 +101,10 @@ async function route() {
   } catch (e) {
     console.error(e);
     toast('Terjadi kesalahan: ' + (e.message || e));
-  } finally { busy = false; }
+  } finally {
+    busy = false;
+    if (again) { again = false; setTimeout(route, 0); }
+  }
 }
 addEventListener('hashchange', route);
 route();

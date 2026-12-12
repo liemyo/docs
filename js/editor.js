@@ -3,6 +3,7 @@ import { E, Prefs, savePrefs, me } from './state.js';
 import * as Lock from './lock.js';
 import { h, icon, toast, debounce, keyOf, openMenu, closeMenus, menuOpen, dialogOpen, dataURLtoBlob, esc } from './ui.js';
 import { Store } from './store.js';
+import { waitForBody } from './recover.js';
 import { normalizeDoc, applyStyleVars, newDoc } from './docmodel.js';
 import { ensureFontsIn, ensureFont } from './fonts.js';
 import { buildEditor, updateToolbar, setSaveState, updateStatus, layoutToolbar, refreshAvatar } from './chrome.js';
@@ -1111,8 +1112,17 @@ function bind() {
 
 /* ---------------- Open / close ---------------- */
 export async function openEditor(root, id, app) {
-  const doc = await Store.get(id);
-  if (!doc) { toast('Dokumen tidak ditemukan atau sudah dihapus'); location.replace('#/'); return null; }
+  let doc = await Store.get(id);
+  if (!doc) {
+    // listing entry here, body not yet: it is on its way from the account, never treat that as deleted
+    const meta = await Store.meta(id);
+    if (!meta) { toast('Dokumen tidak ditemukan atau sudah dihapus'); location.replace('#/'); return null; }
+    const r = await waitForBody(root, id, meta);
+    if (r && r.startsWith('copy:')) { location.replace('#/d/' + r.slice(5)); return null; }
+    if (r !== 'ready' || location.hash.replace(/\?.*$/, '') !== '#/d/' + id) { if (!r) location.replace('#/'); return null; }
+    doc = await Store.get(id);
+    if (!doc) { location.replace('#/'); return null; }
+  }
   if (doc.lock && !Lock.isOpen(doc)) {
     if (!(await Lock.gate(root, doc))) { location.replace('#/'); return null; }
   }

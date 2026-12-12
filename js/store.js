@@ -24,20 +24,56 @@ const done = t => new Promise((res, rej) => { t.oncomplete = res; t.onerror = t.
 async function os(name, mode = 'readonly') { return (await open()).transaction(name, mode).objectStore(name); }
 
 const META = ['id', 'title', 'created', 'modified', 'opened', 'starred', 'trashed', 'preview', 'words', 'page', 'styles'];
-// A locked document keeps no readable preview in the listing.
-const metaOf = d => ({ ...Object.fromEntries(META.map(k => [k, d[k]])), ...(d.lock ? { preview: '', locked: true } : { locked: false }) });
+// The first blocks of the body, pictures left out: what the home screen draws as the card's page.
+export function previewOf(html) {
+  if (!html || typeof document === 'undefined') return '';
+  const t = document.createElement('template');
+  t.innerHTML = html;
+  let out = '';
+  for (const k of [...t.content.children].slice(0, 40)) { k.querySelectorAll('img').forEach(i => i.removeAttribute('src')); out += k.outerHTML; if (out.length > 16000) break; }
+  return out;
+}
+// A locked document keeps no readable preview in the listing. A document written without one (template, import) gets
+// it from its body, so its card never shows a blank page.
+const metaOf = d => ({ ...Object.fromEntries(META.map(k => [k, d[k]])), ...(d.lock ? { preview: '', locked: true } : { locked: false, preview: d.preview || previewOf(d.html) }) });
 const bodyOf = d => { const o = { ...d }; for (const k of META) if (k !== 'id' && k !== 'page' && k !== 'styles') delete o[k]; delete o.locked; return o; };
+// Listing data rebuilt from a body whose own entry is missing.
+const orphanMeta = b => {
+  const now = Date.now();
+  return { id: b.id, title: b.title || 'Dokumen dipulihkan', created: b.created || now, modified: b.modified || now, opened: b.opened || 0, starred: false, trashed: 0, preview: b.lock ? '' : previewOf(b.html), words: 0, page: b.page, styles: b.styles, locked: !!b.lock };
+};
 const notify = msg => { bc?.postMessage(msg); listeners.forEach(f => f(msg)); };
 
 export const Store = {
   onChange(f) { listeners.add(f); return () => listeners.delete(f); },
-  async list() { return req((await os('meta')).getAll()); },
-  async meta(id) { return req((await os('meta')).get(id)); },
-  async get(id) {
+  // Listing entries. The listing row and the body are separate records (and travel separately between devices), so
+  // either can be here before the other: an entry whose body has not arrived yet is marked `nobody` (shown as waiting,
+  // never as gone), and a body without an entry is listed too instead of disappearing from the home screen.
+  async list() {
     const d = await open();
     const t = d.transaction(['meta', 'docs']);
-    const [m, b] = await Promise.all([req(t.objectStore('meta').get(id)), req(t.objectStore('docs').get(id))]);
-    return m && b ? { ...b, ...m } : null;
+    const [metas, ids] = await Promise.all([req(t.objectStore('meta').getAll()), req(t.objectStore('docs').getAllKeys())]);
+    const have = new Set(ids), seen = new Set();
+    const out = metas.map(m => { seen.add(m.id); return have.has(m.id) ? m : { ...m, nobody: true }; });
+    const lost = ids.filter(id => !seen.has(id));
+    if (lost.length) {
+      const t2 = d.transaction('docs');
+      for (const b of await Promise.all(lost.map(id => req(t2.objectStore('docs').get(id))))) if (b) out.push({ ...orphanMeta(b), orphan: true });
+    }
+    return out;
+  },
+  async meta(id) { return req((await os('meta')).get(id)); },
+  // { meta, body } as stored, either may be undefined.
+  async parts(id) {
+    const d = await open();
+    const t = d.transaction(['meta', 'docs']);
+    const [meta, body] = await Promise.all([req(t.objectStore('meta').get(id)), req(t.objectStore('docs').get(id))]);
+    return { meta, body };
+  },
+  async get(id) {
+    const { meta, body } = await this.parts(id);
+    if (!body) return null;
+    return { ...body, ...(meta || orphanMeta(body)) };
   },
   async put(doc) {
     const d = await open();
