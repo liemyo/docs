@@ -24,7 +24,13 @@ export async function exportDoc(doc, html, kind) {
       toast('Menyiapkan dokumen Word…', { ms: 1500 });
       // page of every top-level block, so floating images can be anchored on the right page in Word
       const topPages = doc === E.doc && E.body ? [...E.body.children].map(el => E.pageOf?.get(el) ?? (el.firstElementChild ? E.pageOf?.get(el.firstElementChild) : null) ?? null) : null;
-      const blob = await buildDocx({ ...doc, author: me(), _topPages: topPages }, body);
+      // text boxes: the height shown and whether that is just the height of their text (Word then fits the box to it)
+      const tboxes = doc === E.doc && E.body ? [...E.body.querySelectorAll('.tbox')].map(b => {
+        const hh = b.offsetHeight, mh = b.style.minHeight; b.style.minHeight = '0px';
+        const nat = b.offsetHeight; b.style.minHeight = mh;
+        return { h: hh, fit: nat >= hh - 1 };
+      }) : null;
+      const blob = await buildDocx({ ...doc, author: me(), _topPages: topPages, _tboxes: tboxes }, body);
       downloadBlob(blob, name + '.docx');
     } else if (kind === 'html') {
       downloadBlob(new Blob([await standaloneHtml(doc, body)], { type: 'text/html' }), name + '.html');

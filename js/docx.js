@@ -8,7 +8,7 @@ const X = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&l
 const TW = px => Math.round(px * 15);
 const EMU = px => Math.round(px * 9525);
 const BLOCK = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'TABLE', 'BLOCKQUOTE', 'PRE', 'HR', 'DIV', 'LI']);
-const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
+const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"';
 const HDR = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 
 function hex(c) {
@@ -89,6 +89,7 @@ class Writer {
       : '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="B7BCC2"/></w:pBdr><w:spacing w:before="120" w:after="120"/></w:pPr></w:p>';
     if (t === 'BLOCKQUOTE') return this.blocks(el, { ...pc, quote: true });
     if (t === 'DIV') {
+      if (el.classList.contains('tbox')) return `<w:p>${this.textbox(el)}</w:p>`;
       if (el.classList.contains('toc')) return this.toc(el);
       if (el.classList.contains('biblio')) return [...el.querySelectorAll('p')].map(p => this.para([...p.childNodes], p, { ...pc, hanging: true })).join('');
       return this.blocks(el, pc);
@@ -99,7 +100,7 @@ class Writer {
     }
     if (t === 'LI') return this.para([...el.childNodes], el, pc);
     // P / H*: block children inside (rare) are flattened
-    if ([...el.children].some(c => BLOCK.has(c.tagName) && c.tagName !== 'LI')) return this.blocks(el, pc);
+    if ([...el.children].some(c => BLOCK.has(c.tagName) && c.tagName !== 'LI' && !c.classList.contains('tbox'))) return this.blocks(el, pc);
     return this.para([...el.childNodes], el, pc);
   }
 
@@ -154,6 +155,22 @@ class Writer {
     return x;
   }
 
+  // Text box (textbox.js) → a Word text box (wps shape) anchored on its page at the same spot.
+  textbox(el) {
+    const id = this.pic++;
+    const w = +el.dataset.w || el.offsetWidth || 240, hh = +el.dataset.ah || +el.dataset.h || 60;
+    const cx = EMU(w), cy = EMU(hh);
+    const z = Math.max(-999, Math.min(999, +el.dataset.z || 0)) + 1000 + (el.dataset.wrap === 'behind' ? 0 : 2000);
+    const s = el.style, bw = parseFloat(s.borderWidth) || 0;
+    const fill = hex(s.backgroundColor) ? `<a:solidFill><a:srgbClr val="${hex(s.backgroundColor)}"/></a:solidFill>` : '<a:noFill/>';
+    const ln = bw && s.borderStyle !== 'none' ? `<a:ln w="${EMU(bw)}"><a:solidFill><a:srgbClr val="${hex(s.borderColor) || '000000'}"/></a:solidFill></a:ln>` : '<a:ln><a:noFill/></a:ln>';
+    const inner = el.querySelector(':scope > .tbox-in') || el;
+    const saveCW = this.CW; this.CW = Math.max(20, w - 14);
+    const body = this.blocks(inner) || '<w:p/>';
+    this.CW = saveCW;
+    return `<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${251658240 + z}" behindDoc="${el.dataset.wrap === 'behind' ? 1 : 0}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>${EMU(+el.dataset.x || 0)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>${EMU(+el.dataset.y || 0)}</wp:posOffset></wp:positionV><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="${id}" name="Kotak Teks ${id}"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fill}${ln}</wps:spPr><wps:txbx><w:txbxContent>${body}</w:txbxContent></wps:txbx><wps:bodyPr rot="0" vert="horz" wrap="square" lIns="66675" tIns="38100" rIns="66675" bIns="38100" anchor="t" anchorCtr="0">${el.dataset.fit ? '<a:spAutoFit/>' : '<a:noAutofit/>'}</wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
+  }
+
   inline(n, rp) {
     if (n.nodeType === 3) return this.run(n.data, rp);
     if (n.nodeType !== 1) return '';
@@ -161,6 +178,7 @@ class Writer {
     const kids = () => [...n.childNodes].map(c => this.inline(c, p)).join('');
     if (t === 'BR') return '<w:r><w:br/></w:r>';
     if (t === 'IMG') return this.image(n);
+    if (t === 'DIV' && n.classList.contains('tbox')) return this.textbox(n);
     if (t === 'SUP' && n.classList.contains('fn')) return this.footnoteRef(n.dataset.fn);
     if (t === 'SPAN' && n.classList.contains('eq')) return this.run(n.dataset.tex || '', { ...p, i: true, font: 'Cambria Math' });
     if (t === 'SPAN' && n.classList.contains('fld')) {
@@ -439,10 +457,11 @@ export async function buildDocx(doc, html) {
   let cn = 0;
   for (const c of doc.comments || []) if (!c.resolved && w.cLast.has(c.id)) w.comments.set(c.id, { n: cn++, c });
   await w.prepareImages(root);
+  if (doc._tboxes) root.querySelectorAll('.tbox').forEach((b, i) => { const t = doc._tboxes[i]; if (t) { b.dataset.ah = t.h; if (t.fit) b.dataset.fit = '1'; } });
   // floating images: put each in a paragraph on its own page (Word positions them against the anchor's page)
   if (doc._topPages) {
     const kids = [...root.children];
-    for (const img of root.querySelectorAll('img[data-wrap="behind"], img[data-wrap="front"]')) {
+    for (const img of root.querySelectorAll('img[data-wrap="behind"], img[data-wrap="front"], .tbox')) {
       const pgI = +img.dataset.pg || 0;
       let top = img; while (top.parentNode && top.parentNode !== root) top = top.parentNode;
       if (doc._topPages[kids.indexOf(top)] === pgI) continue;

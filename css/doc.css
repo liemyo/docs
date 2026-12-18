@@ -84,6 +84,11 @@
 .doc-root img.break { display: block; margin: 6pt auto; }
 /* Floating images: fixed spot on a page, behind or in front of the text (position set by paginate.js) */
 .doc-root img[data-wrap="behind"], .doc-root img[data-wrap="front"] { position: absolute; max-width: none; margin: 0; float: none; display: block; -webkit-user-drag: none; user-select: none; }
+/* Text boxes (textbox.js): fixed spot on a page like a floating picture; the box grows with its text */
+.doc-root .tbox { position: absolute; box-sizing: border-box; margin: 0; display: flex; flex-direction: column; text-indent: 0; }
+.doc-root .tbox-in { flex: 1; padding: 4px 7px; outline: none; min-width: 0; overflow-wrap: break-word; cursor: text; }
+.doc-root .tbox-in > :first-child { margin-top: 0; }
+.doc-root .tbox-in > :last-child { margin-bottom: 0; }
 .doc-root .cols { column-gap: 36px; column-fill: balance; }
 .doc-root .cols > :first-child { margin-top: 0; }
 .doc-root p.dropcap::first-letter { float: left; font-size: 3.3em; line-height: .82; padding: 4px 8px 0 0; font-weight: 600; }
@@ -127,6 +132,12 @@
 .doc-body img.sel { outline: 1.5px solid #1a73e8; }
 .doc-body img.sel::selection, .doc-body img[data-wrap]::selection { background: transparent; }
 .doc-body img[data-wrap].sel { outline: 0; }
+/* the ring around a text box is its handle: drag to move, corners / sides to resize, right-click for options */
+.doc-body .tbox::after { content: ""; position: absolute; inset: -7px; z-index: -1; cursor: var(--tb-cur, move); outline: 1px dashed transparent; outline-offset: -3.5px; }
+.doc-body .tbox:hover::after, .doc-body .tbox:focus-within::after { outline-color: #8ab4f8; }
+.doc-body .tbox.on::after, .doc-body .tbox.drag::after { outline: 1.5px solid #1a73e8; outline-offset: -4.25px; background: linear-gradient(#1a73e8,#1a73e8) 0 0 / 7px 7px no-repeat, linear-gradient(#1a73e8,#1a73e8) 50% 0 / 7px 7px no-repeat, linear-gradient(#1a73e8,#1a73e8) 100% 0 / 7px 7px no-repeat, linear-gradient(#1a73e8,#1a73e8) 0 50% / 7px 7px no-repeat, linear-gradient(#1a73e8,#1a73e8) 100% 50% / 7px 7px no-repeat, linear-gradient(#1a73e8,#1a73e8) 0 100% / 7px 7px no-repeat, linear-gradient(#1a73e8,#1a73e8) 50% 100% / 7px 7px no-repeat, linear-gradient(#1a73e8,#1a73e8) 100% 100% / 7px 7px no-repeat; }
+.doc-body .tbox.drag { opacity: .85; }
+.ed[data-mode="view"] .doc-body .tbox::after { display: none; }
 .doc-body .ph-empty::before { content: attr(data-ph); color: #9aa0a6; position: absolute; pointer-events: none; }
 
 html.paper-dark .sheet { background: #1f2023; }
@@ -140,6 +151,6 @@ html.paper-dark .ed .doc-body { caret-color: #000; }
   .doc-root .cmt, .doc-root .cmt.on { background: none; border: 0; }
   .doc-root ins.sg { color: inherit; text-decoration: none; }
   .doc-root del.sg { display: none; }
-  .doc-body .bm::before, .doc-body hr.pb::after { display: none !important; }
+  .doc-body .bm::before, .doc-body hr.pb::after, .doc-body .tbox::after { display: none !important; }
   .doc-root td.cell-sel { box-shadow: none; }
 }

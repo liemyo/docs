@@ -10,7 +10,7 @@ const RETAG = new WeakMap();
 
 export function editRoot(n) {
   const el = n?.nodeType === 1 ? n : n?.parentElement;
-  return el?.closest?.('.doc-body, .hf-in, .fn-text') || null;
+  return el?.closest?.('.tbox-in, .doc-body, .hf-in, .fn-text') || null;
 }
 export function blockOf(node) {
   const root = editRoot(node);

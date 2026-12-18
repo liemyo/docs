@@ -5,7 +5,7 @@ import { E } from './state.js';
 import { h, icon, toast, openMenu, ask, uid } from './ui.js';
 import { pageAtY, pageTop } from './paginate.js';
 
-const FLOAT = 'img[data-wrap="behind"], img[data-wrap="front"]';
+const FLOAT = 'img[data-wrap="behind"], img[data-wrap="front"], .tbox';
 const TW = 136, TH = 184;
 let st = null;
 
@@ -459,7 +459,7 @@ function rebuild(m, entries) {
       for (const img of floats) {
         img.dataset.pg = String(page + j);
         img.classList.remove('sel'); if (!img.className) img.removeAttribute('class');
-        if (host) host.prepend(img); else out.push(img);
+        if (host && img.tagName === 'IMG') host.prepend(img); else out.push(img);
       }
     });
     page += pages.length;

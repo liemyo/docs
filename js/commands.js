@@ -4,6 +4,7 @@ import { h, icon, toast, openMenu, closeMenus, palette, kbdLabel, ask, confirmDl
 import * as F from './format.js';
 import * as T from './tables.js';
 import * as I from './images.js';
+import * as TB from './textbox.js';
 import * as L from './links.js';
 import * as R from './review.js';
 import * as P from './panels.js';
@@ -97,6 +98,7 @@ def('pv-many', { label: 'Banyak halaman', icon: 'grid_view', desc: 'Lihat banyak
 def('img-upload', { label: 'Unggah dari komputer', icon: 'upload', run: async () => { const f = await pickFile('image/*', true); E.restoreSel(); I.insertFiles(f); }, enabled: editing });
 def('img-url', { label: 'Dengan URL', icon: 'link', run: () => I.insertByUrl(), enabled: editing });
 def('img-camera', { label: 'Kamera', icon: 'photo_camera', run: () => I.insertFromCamera(), enabled: editing });
+def('textbox', { label: 'Kotak teks', icon: 'text_fields', run: () => TB.insertTextbox(), enabled: editing });
 def('drawing', { label: 'Gambar baru', icon: 'draw', run: () => N.drawingDialog(), enabled: editing });
 def('signature', { label: 'Tanda tangan', icon: 'signature', run: () => I.insertSignature(), enabled: editing });
 def('hr', { label: 'Garis horizontal', icon: 'horizontal_rule', run: () => N.hRule(), enabled: editing });
@@ -274,6 +276,7 @@ export const MENUS = [
     sub('Gambar', 'image', ['img-upload', 'img-url', 'img-camera']),
     { label: 'Tabel', icon: 'table', enabled: editing, sub: () => [{ el: () => tableGrid((r, c) => T.insertTable(r, c)) }], subCls: 'pop' },
     sub('Gambar bebas', 'draw', ['drawing']),
+    'textbox',
     'signature',
     sub('Diagram', 'insert_chart', ['chart-column', 'chart-bar', 'chart-line', 'chart-pie']),
     'hr', '-',

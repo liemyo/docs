@@ -89,7 +89,7 @@ export function buildEditor() {
     ['g-font', [ui.font]],
     ['g-size', [size]],
     ['g-fmt', [B('bold'), B('italic'), B('underline'), colorBtn('fore'), colorBtn('hilite')]],
-    ['g-ins', [B('link'), B('comment'), img]],
+    ['g-ins', [B('link'), B('comment'), img, B('textbox')]],
     ['g-para', [ui.align, lh]],
     ['g-list', [B('checklist'), split('bullets', bulletStyles, 'Gaya butir'), split('numbers', numberStyles, 'Gaya penomoran')]],
     ['g-ind', [B('outdent'), B('indent')]],

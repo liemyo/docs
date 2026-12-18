@@ -34,7 +34,7 @@ function units() {
   const out = [];
   for (const el of E.body.children) {
     if (el.tagName === 'UL' || el.tagName === 'OL') { for (const li of el.children) if (li.tagName === 'LI') out.push(li); }
-    else if (el.tagName === 'IMG') continue;
+    else if (el.tagName === 'IMG' || el.classList.contains('tbox')) continue;
     else out.push(el);
   }
   return out;
@@ -263,6 +263,20 @@ function layoutFloats() {
     for (const img of E.body.querySelectorAll('img[data-wrap="front"]')) { const cb = cbOf(img); if (cb) cb.style.setProperty('--mz', '5'); }
   }
   for (const img of E.body.querySelectorAll('img[data-wrap], img[data-rot], img[data-flip]')) imgStyle(img);
+  for (const b of E.body.querySelectorAll('.tbox')) tboxStyle(b);
+}
+// Text boxes (textbox.js) are top-level children of the body, never shifted with the flow: placed straight on the
+// spot where their page is SHOWN (one column or the page grid).
+export function tboxStyle(b) {
+  const g = E.geo;
+  if (!g?.pages?.length) return;
+  const pg = Math.max(0, Math.min(g.pages.length - 1, +b.dataset.pg || 0)), P = g.pages[pg];
+  b.style.left = ((P.vx ?? P.x ?? 0) + (+b.dataset.x || 0)) + 'px';
+  b.style.top = ((P.vy ?? P.top) + (+b.dataset.y || 0)) + 'px';
+  b.style.width = Math.max(20, +b.dataset.w || 240) + 'px';
+  b.style.minHeight = Math.max(16, +b.dataset.h || 40) + 'px';
+  const z = Math.max(-999, Math.min(999, +b.dataset.z || 0));
+  b.style.zIndex = b.dataset.wrap === 'behind' ? String(-1000 + z) : String(1000 + z);
 }
 export const pageTop = i => E.geo?.pages?.[Math.max(0, Math.min((E.geo.pages.length || 1) - 1, i))]?.top || 0;
 export const pageBox = i => { const ps = E.geo?.pages || [{ top: 0, w: 800, h: 1100 }]; return ps[Math.max(0, Math.min(ps.length - 1, i))]; };

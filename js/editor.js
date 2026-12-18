@@ -14,6 +14,7 @@ import { CMD, run, KBD, item, tableItems } from './commands.js';
 import * as F from './format.js';
 import * as T from './tables.js';
 import * as Img from './images.js';
+import * as TB from './textbox.js';
 import { imageTool } from './imgedit.js';
 import * as L from './links.js';
 import * as R from './review.js';
@@ -46,7 +47,7 @@ const H = E.hist = {
   before() { if (E.previewing) return; this.flush(); this.push(this.snap()); },
   undo() { this.flush(); const s = this.u.pop(); if (!s) return; this.r.push(this.snap()); this.apply(s); },
   redo() { this.flush(); const s = this.r.pop(); if (!s) return; this.u.push(this.snap()); this.apply(s); },
-  apply(s) { Img.deselect(); if (s.orient && E.doc.page.orient !== s.orient) E.doc.page.orient = s.orient; E.body.innerHTML = s.html; E.body.querySelectorAll('img.sel').forEach(i => { i.classList.remove('sel'); if (!i.className) i.removeAttribute('class'); }); setSelPath(s.sel); E.changed(); E.updateToolbar(); },
+  apply(s) { Img.deselect(); if (s.orient && E.doc.page.orient !== s.orient) E.doc.page.orient = s.orient; E.body.innerHTML = s.html; E.body.querySelectorAll('img.sel').forEach(i => { i.classList.remove('sel'); if (!i.className) i.removeAttribute('class'); }); E.body.querySelectorAll('.tbox.on').forEach(b => b.classList.remove('on')); TB.reset(); setSelPath(s.sel); E.changed(); E.updateToolbar(); },
   reset() { this.u = []; this.r = []; this.flush(); },
 };
 function nodePath(n) {
@@ -136,7 +137,7 @@ function insertFragment(r, html) {
   const caretAfter = n => { const rr = document.createRange(); rr.setStartAfter(n); rr.collapse(true); s.removeAllRanges(); s.addRange(rr); };
   if (!hasBlock) { const last = nodes[nodes.length - 1]; r.insertNode(frag); caretAfter(last); return; }
   const startEl = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
-  const container = startEl.closest('td, th, .hf-in, .fn-text, .doc-body') || E.body;
+  const container = startEl.closest('td, th, .hf-in, .fn-text, .tbox-in, .doc-body') || E.body;
   let blk = startEl === container ? container.childNodes[r.startOffset] || null : startEl;
   while (blk && blk.parentNode !== container) blk = blk.parentNode;
   if (!blk) { container.append(frag); caretAfter(nodes[nodes.length - 1]); return; }
@@ -216,6 +217,7 @@ E.serialize = () => {
   c.querySelectorAll('[style]').forEach(el => { for (const k of SX_PROPS) el.style.removeProperty(k); if (!el.getAttribute('style')) el.removeAttribute('style'); });
   c.querySelectorAll('img[data-asset]').forEach(i => i.setAttribute('src', ''));
   c.querySelectorAll('.eq').forEach(x => x.replaceChildren());
+  c.querySelectorAll('.tbox-in').forEach(x => x.setAttribute('contenteditable', 'true'));
   c.querySelectorAll('.cell-sel, .on, .sel').forEach(x => { x.classList.remove('cell-sel', 'on', 'sel'); if (!x.className) x.removeAttribute('class'); });
   return c.innerHTML;
 };
@@ -435,7 +437,8 @@ E.setMode = m => {
   E.root.dataset.mode = m;
   E.body.contentEditable = m === 'view' || E.previewing ? 'false' : 'true';
   E.fg.querySelectorAll('.fn-text').forEach(t => t.contentEditable = m === 'view' ? 'false' : 'true');
-  Img.deselect();
+  E.body.querySelectorAll('.tbox-in').forEach(t => t.contentEditable = m === 'view' || E.previewing ? 'false' : 'true');
+  Img.deselect(); TB.deselect();
   R.renderCards();
   updateToolbar();
   toast({ edit: 'Mode mengedit', suggest: 'Mode menyarankan — perubahan Anda menjadi saran', view: 'Mode melihat — dokumen tidak dapat diubah' }[m]);
@@ -647,6 +650,7 @@ function onClick(e) {
   }
   if (E._imgDown) { E._imgDown = false; return; }
   if (t.tagName === 'IMG' && E.body.contains(t)) { Img.select(t); return; }
+  if (t.closest?.('.tbox')) { if (Img.selected()) Img.deselect(); return; }
   const fl = Img.hitFloat(e);   // tap on a picture behind the text (touch screens: no mousedown drag)
   if (fl) { Img.select(fl); return; }
   if (Img.selected()) Img.deselect();
@@ -687,6 +691,7 @@ function openImage(img) {
 function onImgDown(e) {
   if (e.button !== 0 || E.hfEditing) return;
   const t = e.target;
+  if (t.closest?.('.tbox')) return;
   if ((e.shiftKey || e.metaKey) && Img.selected() && E.mode !== 'view') {   // Shift / ⌘ + klik = pilih banyak gambar
     const im = t.tagName === 'IMG' && E.body.contains(t) ? t : Img.hitFloat(e);
     if (im) { e.preventDefault(); e.stopPropagation(); E._imgDown = true; Img.toggleSel(im); return; }
@@ -937,7 +942,7 @@ function onPagesDown(e) {
   const sp = clientToPage(e.clientX, e.clientY);
   E.clickSpot = { pg: sp.pg, x: sp.x, y: sp.y, live: true };
   const t = e.target;
-  if (E.hfEditing || t.tagName === 'IMG' || t.closest?.('.img-frame, .img-multi, .fnotes, .hf.editing')) return;
+  if (E.hfEditing || t.tagName === 'IMG' || t.closest?.('.img-frame, .img-multi, .fnotes, .hf.editing, .tbox')) return;
   if (!E.canEdit() || e.shiftKey || e.detail > 1) return;
   const grid = E.geo.cols > 1;
   const dead = !E.body.contains(t) || (grid && (t === E.body || (t.parentElement === E.body && /^(UL|OL)$/.test(t.tagName))));
@@ -1065,6 +1070,7 @@ function bind() {
   listen(b, 'contextmenu', onContext);
   listen(b, 'mousedown', () => { E.pendingSize = null; });
   listen(b, 'mousedown', onImgDown, true);
+  TB.bind(listen);
   listen(E.pages, 'pointerdown', Img.noteTap, true);
   listen(E.pages, 'mousedown', onPagesDown, true);
   listen(E.pages, 'mouseup', onPagesUp, true);
