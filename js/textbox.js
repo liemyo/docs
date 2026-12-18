@@ -28,8 +28,7 @@ const topZ = () => Math.max(0, ...all().map(b => +b.dataset.z || 0));
 function make({ pg, x, y, w, hh, html, style }) {
   const b = h('div', { class: 'tbox', contenteditable: 'false' });
   Object.assign(b.dataset, { pg: String(pg), x: String(r1(x)), y: String(r1(y)), w: String(r1(w)), h: String(r1(hh)), z: String(topZ() + 1) });
-  if (style) b.setAttribute('style', style);
-  else { b.style.border = '1px solid #000000'; b.style.backgroundColor = '#ffffff'; }
+  if (style) b.setAttribute('style', style);   // default: transparent, no border (both can be set from the box menu)
   const inner = h('div', { class: 'tbox-in', contenteditable: 'true' });
   inner.innerHTML = html || '<p>Kotak teks</p>';
   b.append(inner);
@@ -78,6 +77,14 @@ export function select(b) {
   Img.selected() && Img.deselect();
   cur = b;
   b.classList.add('on');
+  // the toolbar (font, size, colour, bold…) now acts on ALL the text of the box
+  const inner = innerOf(b);
+  if (inner) {
+    const r = document.createRange();
+    r.selectNodeContents(inner);
+    E.lastRange = r; E.lastEd = inner;
+    E.updateToolbar?.();
+  }
 }
 export function deselect() {
   if (!cur) return;
@@ -168,7 +175,7 @@ export function menuItems(b) {
     { label: 'Di depan teks', icon: 'flip_to_front', checked: () => !behind, run: () => setLayer(b, 'front') },
     { label: 'Di belakang teks', icon: 'flip_to_back', checked: () => behind, run: () => setLayer(b, 'behind') },
     { sep: true },
-    colorSub('Warna isian', 'format_color_fill', b.style.backgroundColor || '#ffffff', c => setFill(b, c), 'Transparan'),
+    colorSub('Warna isian', 'format_color_fill', b.style.backgroundColor || '', c => setFill(b, c), 'Transparan'),
     { label: 'Garis tepi', icon: 'border_style', sub: () => [
       { label: 'Tanpa garis', icon: 'border_clear', checked: () => !bw, run: () => setBorder(b, 0) },
       { label: 'Tipis (1 px)', icon: 'check_box_outline_blank', checked: () => bw === 1, run: () => setBorder(b, 1) },

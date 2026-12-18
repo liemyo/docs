@@ -193,6 +193,11 @@ export function anchorEl() {
   const r = E.range();
   if (!r) return null;
   let n = r.startContainer;
+  // a selection that starts between elements (e.g. a whole text box): look at its first piece of text
+  if (!r.collapsed && n.nodeType === 1) {
+    const w = document.createTreeWalker(r.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+    for (let t = w.nextNode(); t; t = w.nextNode()) if (t.data.trim() && r.intersectsNode(t)) return t.parentElement;
+  }
   if (n.nodeType === 1 && n.childNodes[r.startOffset]) { const c = n.childNodes[r.startOffset]; n = c.nodeType === 1 ? c : n; }
   return n.nodeType === 1 ? n : n.parentElement;
 }
